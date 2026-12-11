@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 import responses
 
-from riksbank.__main__ import _codes, _whole, cli, main
+from riksbank.cli import _codes, _whole, cli, main
 from tests.conftest import (
     EUR,
     MPD,

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Code moved to the standard wrapper layout (`cli.py`, `client.py`,
+  `exceptions.py`, `models.py`): the Fire CLI (`RiksbankCLI`, `main`, `cli`)
+  moved from `riksbank/__main__.py` to `riksbank/cli.py`; `python -m riksbank`
+  still works. The console script now targets `riksbank.cli:cli`. Public
+  imports from `riksbank` are unchanged.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added
