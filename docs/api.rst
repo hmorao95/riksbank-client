@@ -42,6 +42,6 @@ Exceptions
 Command line
 ------------
 
-.. autofunction:: riksbank.__main__.main
+.. autofunction:: riksbank.cli.main
 
-.. autofunction:: riksbank.__main__.cli
+.. autofunction:: riksbank.cli.cli

@@ -23,10 +23,12 @@ Layout:
   - `models.py`: frozen dataclasses `SeriesInfo`, `Group`,
     `LatestObservation` and the date parser `api_date`.
   - `exceptions.py`: `RiksbankError` and its subclasses.
-  - `__main__.py`: the Fire CLI (`RiksbankCLI`; `main`, which returns the
+  - `cli.py`: the Fire CLI (`RiksbankCLI`; `main`, which returns the
     command's value for callers and tests; `cli`, the console-script entry
     point, which returns `None` so a successful command exits 0 and switches
-    redirected stdout/stderr to UTF-8); also enables `python -m riksbank`.
+    redirected stdout/stderr to UTF-8).
+  - `__main__.py`: only calls `riksbank.cli.cli`, so `python -m riksbank`
+    works.
   - `__init__.py`: re-exports the public API; `py.typed` marks it typed.
 - `tests/`: network-mocked pytest suite; `tests/fixtures/` holds trimmed real
   answers and made-up ones (`tests/fixtures/NOTICE.md` says which).
@@ -221,7 +223,7 @@ forecasts). Without `series` every series comes back: large.
   New fixtures: trim a real answer of a Riksbank-produced series, or make one
   up in the spec's shape, and record which in `tests/fixtures/NOTICE.md`.
   Never commit data of third-party series (Refinitiv, Nasdaq, ...).
-- CLI tests drive `riksbank.__main__.main([...])` with an argv list.
+- CLI tests drive `riksbank.cli.main([...])` with an argv list.
 - The autouse fixtures patch wrapkit's sleeps, reset the shared throttle,
   clear `RIKSBANK_API_KEY` and point the home directory (and so the default
   cache and the rate-limit ledger) at a temporary folder.

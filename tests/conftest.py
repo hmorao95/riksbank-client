@@ -21,7 +21,7 @@ import wrapkit.http
 from responses import matchers
 
 from riksbank import RiksbankClient
-from riksbank.__main__ import _CLI_HANDLER_FLAG
+from riksbank.cli import _CLI_HANDLER_FLAG
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
