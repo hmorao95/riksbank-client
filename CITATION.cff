@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "riksbank-client: A typed Python wrapper for the Sveriges Riksbank open APIs"
+abstract: >-
+  A typed Python wrapper for the Sveriges Riksbank open APIs that fetches
+  interest rates and exchange rates (SWEA), the Swedish krona short-term rate
+  (SWESTR) and the Monetary Policy Report forecasts, and returns them as tidy
+  pandas DataFrames.
+type: software
+authors:
+  - family-names: "Morão"
+    given-names: "Hugo"
+    email: "132693995+hmorao95@users.noreply.github.com"
+version: "0.1.0"
+date-released: "2026-12-11"
+license: MIT
+repository-code: "https://github.com/hmorao95/riksbank-client"
+url: "https://github.com/hmorao95/riksbank-client"
+keywords:
+  - statistics
+  - sweden
+  - riksbank
+  - exchange rates
+  - interest rates
+  - swestr
+  - central bank
+  - time series

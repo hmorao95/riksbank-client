@@ -1,0 +1,623 @@
+"""Tests for :class:`riksbank.RiksbankClient` against mocked Riksbank APIs."""
+
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+import responses
+
+from riksbank import (
+    BlockedError,
+    RateLimitExceededError,
+    RiksbankClient,
+    RiksbankHTTPError,
+    SeriesNotFoundError,
+)
+from riksbank.client import _last_day, _normalise_ids, _segment
+from tests.conftest import (
+    EUR,
+    MPD,
+    POLICY,
+    SWEA,
+    SWESTR,
+    USD,
+    add_catalogue,
+    add_route,
+    load,
+)
+
+# -- construction -----------------------------------------------------------
+
+
+def test_rejects_unknown_language():
+    """Only English and Swedish catalogues exist."""
+    with pytest.raises(ValueError, match="lang must be one of"):
+        RiksbankClient(lang="de")
+
+
+def test_api_key_from_environment(monkeypatch):
+    """The key comes from RIKSBANK_API_KEY and never shows in the repr."""
+    monkeypatch.setenv("RIKSBANK_API_KEY", "secret-key-123456")
+    client = RiksbankClient()
+    assert client.has_api_key
+    assert "secret" not in repr(client)
+    assert repr(client) == "RiksbankClient(lang='en', api_key=True)"
+
+
+def test_empty_api_key_means_anonymous(monkeypatch):
+    """An explicit empty key overrides the environment."""
+    monkeypatch.setenv("RIKSBANK_API_KEY", "secret-key-123456")
+    assert not RiksbankClient(api_key="").has_api_key
+
+
+def test_rate_faster_than_limit_is_refused(monkeypatch):
+    """Without a key the limit is 5 calls a minute; asking for more fails."""
+    monkeypatch.delenv("RIKSBANK_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="exceeds the provider's limit"):
+        RiksbankClient(requests_per_second=1.0)
+
+
+def test_context_manager_closes_own_session():
+    """A client closes the session it created, not a caller's."""
+    import requests
+
+    session = requests.Session()
+    with RiksbankClient(session=session) as client:
+        assert client._session is session
+    client.close()
+
+
+# -- low level ---------------------------------------------------------------
+
+
+@responses.activate
+def test_anonymous_throttle_spaces_requests(client, sleeps):
+    """Anonymous requests are spaced 12 s apart (5 a minute)."""
+    add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
+    add_route(f"{SWEA}/Observations/Latest/{USD}", "latest_sekeurpmi")
+    client.get_latest([EUR, USD])
+    assert sleeps
+    assert sleeps[-1] == pytest.approx(12.0, abs=0.5)
+
+
+@responses.activate
+def test_key_is_sent_in_header_and_speeds_up(sleeps):
+    """A key goes in Ocp-Apim-Subscription-Key; the keyed limit is 200 a minute."""
+    add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
+    add_route(f"{SWEA}/Observations/Latest/{USD}", "latest_sekeurpmi")
+    client = RiksbankClient(api_key="secret-key-123456")
+    client.get_latest([EUR, USD])
+    sent = responses.calls[0].request
+    assert sent.headers["Ocp-Apim-Subscription-Key"] == "secret-key-123456"
+    assert "secret" not in str(sent.url)
+    assert sent.headers["User-Agent"].startswith(
+        "Mozilla/5.0 (compatible; riksbank-client/"
+    )
+    assert max(sleeps) <= 0.31
+
+
+@responses.activate
+def test_too_many_requests_raises_rate_limit_error(client):
+    """HTTP 429 (after the retries) is a RateLimitExceededError with a hint."""
+    add_route(
+        f"{SWEA}/Observations/Latest/{EUR}",
+        {
+            "statusCode": 429,
+            "message": "Rate limit is exceeded. Try again in 5 seconds.",
+        },
+        status=429,
+    )
+    with pytest.raises(RateLimitExceededError, match="Rate limit is exceeded") as info:
+        client.get_latest(EUR)
+    assert info.value.status_code == 429
+    assert "RIKSBANK_API_KEY" in str(info.value)
+
+
+@responses.activate
+def test_quota_raises_rate_limit_error(client):
+    """A used-up quota (HTTP 403) is a RateLimitExceededError too."""
+    add_route(
+        f"{SWEA}/Observations/Latest/{EUR}",
+        {"statusCode": 403, "message": "Out of call volume quota."},
+        status=403,
+    )
+    with pytest.raises(RateLimitExceededError):
+        client.get_latest(EUR)
+
+
+@responses.activate
+def test_unauthorized_names_the_key():
+    """HTTP 401 points at the API key setting, without showing the key."""
+    add_route(
+        f"{SWEA}/Observations/Latest/{EUR}",
+        {
+            "statusCode": 401,
+            "message": "Access denied due to invalid subscription key.",
+        },
+        status=401,
+    )
+    client = RiksbankClient(api_key="secret-key-123456")
+    with pytest.raises(RiksbankHTTPError, match="RIKSBANK_API_KEY") as info:
+        client.get_latest(EUR)
+    assert "secret-key" not in str(info.value)
+
+
+@responses.activate
+def test_bad_request_problem_details(client):
+    """A SWEA 400 carries a problem object; its title and detail are kept."""
+    add_catalogue()
+    add_route(
+        f"{SWEA}/Observations/{EUR}/2026-11-25",
+        {"title": "Bad Request", "status": 400, "detail": "Invalid date."},
+        status=400,
+    )
+    with pytest.raises(RiksbankHTTPError, match="Bad Request Invalid date") as info:
+        client.get_observations(EUR, start="2026-11-25")
+    assert info.value.detail == "Bad Request Invalid date."
+
+
+@responses.activate
+def test_text_error_page_is_summarised(client):
+    """A non-JSON error keeps a short slice of the text."""
+    add_route(f"{SWEA}/Groups", None, status=502)
+    responses.replace(
+        responses.GET, f"{SWEA}/Groups", body="Bad   gateway\n page", status=502
+    )
+    with pytest.raises(RiksbankHTTPError, match="Bad gateway page"):
+        client.get_groups()
+
+
+@responses.activate
+def test_json_list_error_body(client):
+    """An error whose body is a JSON list is kept as text."""
+    add_route(f"{SWEA}/Groups", ["oops"], status=500)
+    with pytest.raises(RiksbankHTTPError, match="oops"):
+        client.get_groups()
+
+
+@responses.activate
+def test_html_success_is_a_block_page(client):
+    """An HTML page instead of JSON raises BlockedError (no bypass attempt)."""
+    responses.add(
+        responses.GET,
+        f"{SWEA}/Groups",
+        body="<html>challenge</html>",
+        content_type="text/html",
+    )
+    with pytest.raises(BlockedError, match="HTML page"):
+        client.get_groups()
+
+
+@responses.activate
+def test_non_json_success_is_an_error(client):
+    """A success body that is not JSON raises ValueError."""
+    responses.add(
+        responses.GET, f"{SWEA}/Groups", body="nope", content_type="text/plain"
+    )
+    with pytest.raises(ValueError, match="not JSON"):
+        client.get_groups()
+
+
+@responses.activate
+def test_unexpected_shapes(client):
+    """A list where an object is expected, and the reverse, are errors."""
+    add_route(f"{SWEA}/Observations/Latest/{EUR}", [{"date": "2026-12-11"}])
+    with pytest.raises(ValueError, match="expected an object"):
+        client.get_latest(EUR)
+    add_route(f"{SWEA}/Observations/Latest/ByGroup/130", {"x": 1})
+    with pytest.raises(ValueError, match="expected a list"):
+        client.latest_by_group(130)
+
+
+@responses.activate
+def test_cache_is_opt_in(tmp_path, monkeypatch):
+    """With a cache folder, a repeated request is answered from disk."""
+    monkeypatch.delenv("RIKSBANK_API_KEY", raising=False)
+    add_route(f"{SWEA}/Groups", "groups_en")
+    client = RiksbankClient(cache_dir=tmp_path / "cache")
+    client.get_groups()
+    client.get_groups()
+    assert len(responses.calls) == 1
+
+
+# -- catalogue ----------------------------------------------------------------
+
+
+@responses.activate
+def test_series_catalogue(client):
+    """The catalogue becomes SeriesInfo models and is fetched once."""
+    add_catalogue()
+    infos = client.get_series()
+    assert [i.series_id for i in infos][:2] == [POLICY, "SECBDEPOEFF"]
+    eur = client.get_series_info("sekeurpmi")
+    assert eur.description == "EUR Euroland, euro"
+    assert eur.source == "Sveriges Riksbank"
+    assert eur.group_id == 130
+    assert str(eur.first_date) == "1993-01-04"
+    assert not eur.closed
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_series_frame_and_group(client):
+    """The catalogue frame has typed columns; a group asks Series/ByGroup."""
+    add_route(
+        f"{SWEA}/Series/ByGroup/130",
+        [s for s in load("series_en") if s["groupId"] == 130],
+        params={"language": "en"},
+    )
+    frame = client.series_frame(130)
+    assert frame["series_code"].tolist() == [EUR, "SEKNOKPMI", USD]
+    assert str(frame["first_date"].dtype) == "datetime64[ns]"
+    assert str(frame["group_id"].dtype) == "Int64"
+
+
+@responses.activate
+def test_swedish_catalogue():
+    """lang="sv" asks for the Swedish catalogue."""
+    add_route(f"{SWEA}/Series", "series_en", params={"language": "sv"})
+    client = RiksbankClient(lang="SV", api_key="")
+    assert len(client.get_series()) == 6
+
+
+@responses.activate
+def test_search_series(client):
+    """Every word must match; closed series can be left out."""
+    add_catalogue()
+    assert client.search_series("Marginal")["series_code"].tolist() == ["SECBMARGEFF"]
+    assert client.search_series("rate")["series_code"].tolist() == [
+        POLICY,
+        "SECBDEPOEFF",
+        "SECBMARGEFF",
+    ]
+    assert (
+        "SECBMARGEFF"
+        not in client.search_series("rate", include_closed=False)[
+            "series_code"
+        ].tolist()
+    )
+    assert client.search_series("euro euroland")["series_code"].tolist() == [EUR]
+    assert client.search_series("nothing-like-this").empty
+
+
+@responses.activate
+def test_groups_are_flattened(client):
+    """The tree comes back depth-first with parents and depths."""
+    add_route(f"{SWEA}/Groups", "groups_en", params={"language": "en"})
+    frame = client.groups_frame()
+    assert frame["group_id"].tolist() == [1, 11, 130, 131, 137, 2]
+    assert pd.isna(frame["parent_id"].iloc[0])
+    assert frame["parent_id"].iloc[1:].tolist() == [1, 11, 11, 1, 137]
+    assert frame["depth"].tolist() == [0, 1, 2, 2, 1, 2]
+    groups = client.get_groups()
+    assert groups[2].name == "Currencies against Swedish kronor"
+    assert "childGroups" not in groups[0].raw
+
+
+@responses.activate
+def test_groups_as_list(client):
+    """A list of roots is accepted too."""
+    add_route(f"{SWEA}/Groups", [load("groups_en")])
+    assert len(client.get_groups()) == 6
+
+
+# -- latest ---------------------------------------------------------------------
+
+
+@responses.activate
+def test_latest(client):
+    """One Observations/Latest request per series; identifiers are upper-cased."""
+    add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
+    frame = client.latest_frame("sekeurpmi")
+    assert frame.to_dict("records") == [
+        {"series_code": EUR, "date": pd.Timestamp("2026-12-11"), "value": 11.2785}
+    ]
+
+
+@responses.activate
+def test_latest_unknown_series(client):
+    """HTTP 204 (no content) for an unknown series raises SeriesNotFoundError."""
+    add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
+    add_route(f"{SWEA}/Observations/Latest/NOPE", None, status=204)
+    with pytest.raises(SeriesNotFoundError, match="NOPE") as info:
+        client.get_latest([EUR, "nope"])
+    assert info.value.codes == ("NOPE",)
+
+
+@responses.activate
+def test_latest_by_group(client):
+    """One request gives every series of a group."""
+    add_route(f"{SWEA}/Observations/Latest/ByGroup/130", "latest_by_group")
+    frame = client.latest_by_group(130)
+    assert frame["series_code"].tolist() == [EUR, USD]
+    assert frame["value"].dtype == "float64"
+
+
+# -- observations ------------------------------------------------------------------
+
+
+@responses.activate
+def test_observations_tidy(client):
+    """Observations come back in the tidy shape with the mid description."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-11-25", "obs_sekeurpmi")
+    frame = client.get_observations(EUR, start="2026-11-25")
+    assert frame.columns.tolist() == [
+        "date",
+        "series_code",
+        "description",
+        "value",
+        "unit",
+    ]
+    assert len(frame) == 13
+    assert frame["description"].iloc[0] == "EUR Euroland, euro"
+    assert frame["value"].iloc[-1] == pytest.approx(11.2785)
+    assert frame["unit"].isna().all()
+    assert str(frame["date"].dtype) == "datetime64[ns]"
+
+
+@responses.activate
+def test_observations_end_bound_and_default_start(client):
+    """No start means the series' first date; a period end covers its last day."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/1993-01-04/2026-11-30", "obs_sekeurpmi")
+    client.get_observations(EUR, end="2026-11")
+    assert len(responses.calls) == 2
+
+
+@responses.activate
+def test_observations_start_before_first_date(client):
+    """A start before the series begins is moved to its first date."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/1993-01-04/1993-12-31", [])
+    assert client.get_observations(EUR, start="1900", end="1993").empty
+
+
+def test_observations_empty_range_sends_nothing(client):
+    """A start after the end gives an empty frame without asking for data."""
+    with responses.RequestsMock() as mocked:
+        mocked.add(
+            responses.GET,
+            f"{SWEA}/Series",
+            json=load("series_en"),
+        )
+        frame = client.get_observations(EUR, start="2026-12-11", end="2026-12-01")
+    assert frame.empty
+
+
+@responses.activate
+def test_observations_no_content(client):
+    """HTTP 204 for a known series means no data in the range."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-12-12", None, status=204)
+    assert client.get_observations(EUR, start="2026-12-12").empty
+
+
+@responses.activate
+def test_observations_unknown_series(client):
+    """An identifier missing from the catalogue fails before any data request."""
+    add_catalogue()
+    with pytest.raises(SeriesNotFoundError, match="NOPE"):
+        client.get_observations([EUR, "NOPE"])
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_observations_wide_and_polars(client):
+    """wide=True pivots per series; as_polars=True returns polars."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-11-25", "obs_sekeurpmi")
+    usd = [{"date": r["date"], "value": r["value"] - 1} for r in load("obs_sekeurpmi")]
+    add_route(f"{SWEA}/Observations/{USD}/2026-11-25", usd)
+    wide = client.get_observations([EUR, USD], start="2026-11-25", wide=True)
+    assert wide.columns.tolist() == ["date", EUR, USD]
+    assert len(wide) == 13
+    polars = client.get_observations(EUR, start="2026-11-25", as_polars=True)
+    assert polars.shape == (13, 5)
+
+
+@responses.activate
+def test_wide_of_nothing(client):
+    """An empty result pivots to a frame with only a date column."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-12-12", None, status=204)
+    wide = client.get_observations(EUR, start="2026-12-12", wide=True)
+    assert wide.columns.tolist() == ["date"]
+
+
+def test_no_identifiers():
+    """An empty identifier list is an error."""
+    with pytest.raises(ValueError, match="at least one"):
+        _normalise_ids(" , ")
+
+
+def test_path_segments_are_encoded():
+    """A slash in an identifier cannot change the path."""
+    assert _segment("A/B C") == "A%2FB%20C"
+
+
+def test_last_day_of_periods():
+    """A period ends on its last day; a date is itself."""
+    assert str(_last_day("2024")) == "2024-12-31"
+    assert str(_last_day("2024-Q1")) == "2024-03-31"
+    assert str(_last_day("2024-02")) == "2024-02-29"
+    assert str(_last_day("2024-02-10")) == "2024-02-10"
+
+
+# -- aggregates, cross rates, calendar -------------------------------------------
+
+
+@responses.activate
+def test_aggregates(client):
+    """Monthly aggregates are renamed and dated."""
+    add_catalogue()
+    add_route(
+        f"{SWEA}/ObservationAggregates/{EUR}/M/2026-09-01/2026-12-11", "agg_sekeurpmi_m"
+    )
+    frame = client.get_aggregates(EUR, "m", start="2026-09", end="2026-12-11")
+    assert frame.columns.tolist() == [
+        "series_code",
+        "year",
+        "period",
+        "start",
+        "end",
+        "average",
+        "min",
+        "max",
+        "ultimo",
+        "observation_count",
+    ]
+    assert frame["period"].tolist() == [9, 10, 11]
+    assert frame["series_code"].iloc[0] == EUR
+    assert str(frame["start"].dtype) == "datetime64[ns]"
+
+
+@responses.activate
+def test_aggregates_open_end_and_empty(client):
+    """Without an end the service runs to today; an empty range sends nothing."""
+    add_catalogue()
+    add_route(f"{SWEA}/ObservationAggregates/{EUR}/Y/1993-01-04", [])
+    assert client.get_aggregates(EUR, "Y").empty
+    assert client.get_aggregates(EUR, "Y", start="2026", end="2025").empty
+
+
+def test_aggregates_reject_unknown_code(client):
+    """Only W, M, Q and Y exist."""
+    with pytest.raises(ValueError, match="aggregation must be one of"):
+        client.get_aggregates(EUR, "D")
+
+
+@responses.activate
+def test_cross_rates(client):
+    """The cross rate of USD in EUR, one row per date."""
+    add_route(f"{SWEA}/CrossRates/{USD}/{EUR}/2026-12-01/2026-12-11", "cross_usd_eur")
+    frame = client.get_cross_rates(USD, EUR, start="2026-12-01", end="2026-12-11")
+    assert frame.columns.tolist() == ["date", "base", "quote", "value"]
+    assert len(frame) == 9
+    assert frame["value"].iloc[0] == pytest.approx(0.91684)
+
+
+@responses.activate
+def test_cross_rates_open_end(client):
+    """Without an end the interval runs to today."""
+    add_route(f"{SWEA}/CrossRates/{USD}/{EUR}/2026-12-01", "cross_usd_eur")
+    assert len(client.get_cross_rates(USD, EUR, start="2026-12-01")) == 9
+
+
+def test_cross_rates_need_a_start(client):
+    """The start date is required."""
+    with pytest.raises(ValueError, match="start date is required"):
+        client.get_cross_rates(USD, EUR, start=None)
+
+
+@responses.activate
+def test_calendar_days(client):
+    """Banking days are typed and renamed."""
+    add_route(f"{SWEA}/CalendarDays/2026-12-24/2026-12-31", "calendar_days")
+    frame = client.calendar_days("2026-12-24", "2026-12-31")
+    assert frame.columns.tolist() == [
+        "date",
+        "bank_day",
+        "week_year",
+        "week",
+        "quarter",
+        "ultimo",
+    ]
+    assert frame["bank_day"].tolist() == [False, True]
+    add_route(f"{SWEA}/CalendarDays/2026-12-24", "calendar_days")
+    assert len(client.calendar_days("2026-12-24")) == 2
+
+
+# -- SWESTR -----------------------------------------------------------------------
+
+
+@responses.activate
+def test_swestr_range(client):
+    """SWESTR over a period, with its percentiles and volumes."""
+    add_route(
+        f"{SWESTR}/SWESTR",
+        "swestr_range",
+        params={"fromDate": "2026-12-01", "toDate": "2026-12-31"},
+    )
+    frame = client.get_swestr(start="2026-12-01", end="2026-12")
+    assert frame.columns.tolist()[:3] == ["date", "rate_id", "value"]
+    assert "number_of_agents" in frame.columns
+    assert frame["value"].tolist() == [1.75, 1.76]
+    assert str(frame["publication_time"].dtype).startswith("datetime64")
+
+
+@responses.activate
+def test_swestr_all_publications(client):
+    """all_publications asks the all/ endpoint."""
+    add_route(f"{SWESTR}/all/SWESTR", "swestr_range", params={"fromDate": "2026-12-01"})
+    assert len(client.get_swestr(start="2026-12-01", all_publications=True)) == 2
+
+
+@responses.activate
+def test_swestr_average_and_index(client):
+    """Averages and the index have their own endpoints."""
+    add_route(f"{SWESTR}/avg/SWESTRAVG1M", "swestr_avg1m")
+    add_route(f"{SWESTR}/index/SWESTRINDEX", "swestr_index")
+    avg = client.get_swestr("swestravg1m", start="2026-12-01")
+    assert str(avg["start_date"].dtype) == "datetime64[ns]"
+    index = client.get_swestr("SWESTRINDEX", start="2026-12-01")
+    assert index["value"].tolist() == [105.5, 105.51]
+
+
+@responses.activate
+def test_swestr_not_found_is_empty(client):
+    """HTTP 404 ("no entry found") gives an empty frame."""
+    add_route(f"{SWESTR}/SWESTR", None, status=404)
+    frame = client.get_swestr(start="2030-01-01")
+    assert frame.empty
+    assert frame.columns.tolist() == ["date", "rate_id", "value"]
+
+
+@responses.activate
+def test_swestr_latest(client):
+    """The latest publication, one row; averages use avg/latest."""
+    add_route(f"{SWESTR}/latest/SWESTR", "swestr_latest")
+    add_route(f"{SWESTR}/avg/latest/SWESTRAVG1M", load("swestr_avg1m")[0])
+    latest = client.swestr_latest()
+    assert latest["alternative_calculation"].tolist() == [True]
+    assert client.swestr_latest("SWESTRAVG1M")["value"].tolist() == [1.8]
+
+
+# -- forecasts ----------------------------------------------------------------------
+
+
+@responses.activate
+def test_policy_rounds_and_series(client):
+    """The rounds and the forecast series list."""
+    add_route(f"{MPD}/forecasts/policy_rounds", "policy_rounds")
+    add_route(f"{MPD}/forecasts/series_ids", "forecast_series_ids")
+    assert client.policy_rounds() == ["2026:3", "2026:2", "2026:1"]
+    frame = client.forecast_series()
+    assert frame["series_code"].tolist() == ["SEQGDPNAASA", "SECPIYYNA"]
+    assert str(frame["start_date"].dtype) == "datetime64[ns]"
+
+
+@responses.activate
+def test_forecasts(client):
+    """Vintages flatten to rows; dates after the cut-off are forecasts."""
+    add_route(
+        f"{MPD}/forecasts",
+        "forecasts_gdp",
+        params={"series": "SEQGDPNAASA", "policy_round_name": "2026:3"},
+        content_type="",
+    )
+    frame = client.get_forecasts("seqgdpnaasa", policy_round="2026:3")
+    assert frame["policy_round"].tolist() == ["2026:2"] * 4 + ["2026:3"] * 4
+    latest = frame[frame["policy_round"] == "2026:3"]
+    assert latest["is_forecast"].tolist() == [False, False, True, True]
+    assert latest["unit"].iloc[0] == "Million, SEK, constant prices"
+    assert str(frame["forecast_cutoff_date"].dtype) == "datetime64[ns]"
+
+
+@responses.activate
+def test_forecasts_of_everything(client):
+    """Without series, one request for all of them."""
+    add_route(f"{MPD}/forecasts", {"data": []}, params={})
+    frame = client.get_forecasts()
+    assert frame.empty
+    assert "is_forecast" in frame.columns

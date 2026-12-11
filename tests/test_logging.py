@@ -1,0 +1,45 @@
+"""Tests for the library's logging."""
+
+from __future__ import annotations
+
+import logging
+
+import responses
+
+from tests.conftest import EUR, SWEA, add_catalogue, add_route
+
+
+def test_library_is_silent_by_default():
+    """Importing the package only attaches a NullHandler to its logger."""
+    log = logging.getLogger("riksbank")
+    assert any(isinstance(h, logging.NullHandler) for h in log.handlers)
+
+
+@responses.activate
+def test_requests_and_summaries_are_logged(client, caplog):
+    """Each GET logs its path at DEBUG; each fetch a summary at INFO."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-11-25", "obs_sekeurpmi")
+    with caplog.at_level(logging.DEBUG, logger="riksbank"):
+        client.get_observations(EUR, start="2026-11-25")
+
+    assert "GET swea/v1/Series language=en" in caplog.text
+    assert f"Series {EUR}: 13 observations" in caplog.text
+    info = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert info == [
+        "Fetched the catalogue of 6 series",
+        "Fetched 13 observations for 1 series",
+    ]
+
+
+@responses.activate
+def test_key_is_masked_in_records(caplog):
+    """A record that quotes the key shows ``***`` instead."""
+    from riksbank import RiksbankClient
+
+    RiksbankClient(api_key="secret-key-123456")
+    with caplog.at_level(logging.DEBUG, logger="riksbank"):
+        logging.getLogger("riksbank").warning("key secret-key-123456 used")
+        logging.getLogger("riksbank").warning("?subscription-key=abc&x=1")
+    assert "secret-key-123456" not in caplog.text
+    assert "subscription-key=***" in caplog.text

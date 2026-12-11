@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-11
+
+### Added
+
+- `RiksbankClient`, a typed wrapper over three Sveriges Riksbank APIs under
+  `https://api.riksbank.se` (SWEA, SWESTR and Monetary Policy Data), with an
+  English or Swedish catalogue (`lang="en"` or `"sv"`), usable as a context
+  manager.
+- SWEA catalogue: `get_series()`, `series_frame()`, `get_series_info()`,
+  `search_series()` (every word must match), `get_groups()` and
+  `groups_frame()` (the group tree, flattened).
+- SWEA data: `get_latest()` and `latest_frame()`, `latest_by_group()`,
+  `get_observations()` in the tidy shape shared with the author's other
+  wrappers (`date`, `series_code`, `description`, `value`, `unit`), with
+  `start` / `end` bounds, `wide=True` and `as_polars=True`;
+  `get_aggregates()` (weekly to yearly), `get_cross_rates()` and
+  `calendar_days()`.
+- SWESTR: `get_swestr()` (the rate, its compounded averages and its index,
+  optionally every publication) and `swestr_latest()`.
+- Monetary policy forecasts: `policy_rounds()`, `forecast_series()` and
+  `get_forecasts()` (every vintage, with an `is_forecast` flag).
+- `to_csv()`, `to_excel()` and `to_parquet()`, written through
+  `wrapkit.io.write_frame`; `update_csv()` (incremental, with a look-back) and
+  `new_observations()`.
+- The published call limits as throttles: anonymous 5 a minute and 1,000 a
+  day (`ANONYMOUS_LIMIT`), with a free API key 200 a minute (`KEYED_LIMIT`).
+  The key is read from `RIKSBANK_API_KEY`, sent in the
+  `Ocp-Apim-Subscription-Key` header and masked in logs and errors.
+- Optional on-disk cache (off by default; six hours) and retries with backoff.
+- `RiksbankError`, `RiksbankHTTPError`, `RateLimitExceededError`,
+  `BlockedError` and `SeriesNotFoundError`.
+- The `riksbank` command line (python-fire): `series`, `search`, `groups`,
+  `latest`, `latest-group`, `observations`, `aggregates`, `cross-rates`,
+  `calendar`, `swestr`, `swestr-latest`, `policy-rounds`, `forecast-series`,
+  `forecasts`, `to-csv`, `to-excel`, `to-parquet`, `update-csv`,
+  `new-observations`, with `--lang`, `--log-level`, `--log-file`,
+  `--requests-per-second`, `--cache-dir` and `--no-cache`.
+- Network-free test suite, one opt-in live smoke test, Sphinx docs, CI, docs
+  and release-triggered publish workflows.
+
+[Unreleased]: https://github.com/hmorao95/riksbank-client/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/riksbank-client/releases/tag/v0.1.0
