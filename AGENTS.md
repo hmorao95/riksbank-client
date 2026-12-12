@@ -96,6 +96,12 @@ uv lock --check
 (`.github/workflows/docs.yml`). `docs/usage.md` mirrors the README from "Usage"
 to "Errors": keep them in step when a feature changes.
 
+`uvx pre-commit run --all-files` runs the same tools as hooks (install them
+once with `uvx pre-commit install`), plus checks of `pyproject.toml`
+(`validate-pyproject`), of `uv.lock` (`uv-lock`) and of the workflows
+(`zizmor`, `actionlint`, `check-github-workflows`). Every hook is pinned to a
+commit SHA; keep the ruff and codespell hooks at the versions in `uv.lock`.
+
 Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
 wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 
@@ -130,6 +136,35 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   appears in `repr`, the cache or the CLI flags. Never commit, log or cache it.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
 - **Imports**: fire is imported lazily (inside wrapkit's `run`) on purpose.
+
+## Writing for human readers
+
+- Comments, docstrings, docs, changelog entries, commit messages and PR
+  descriptions are read later by people who were not in the session that
+  wrote them. Write for them.
+- Base public text on the final code and on facts you checked. Start with the
+  behaviour a user sees or the problem being fixed, then the implementation,
+  and use the real names of functions, files and parameters.
+- Leave out rejected approaches, intermediate edits, tool use, commands run
+  locally, branch or draft status and session history, unless the reader
+  needs them to understand the change.
+- In a PR description, say what changed and why, plus what a reviewer must
+  know that CI cannot show (a live API run, a decision about the data terms).
+  Do not list the checks CI already runs.
+- Keep existing comments that are still useful; change them only when the
+  code change makes them wrong.
+- Before finishing, reread every text you changed as a reader without the
+  session's context would.
+
+## Code review
+
+- Be thorough: report bugs, regressions, weak or missing tests, unclear code,
+  needless complexity and departures from this guide.
+- Number the findings, order them by severity, cite the file and line, and
+  mark each one blocking or non-blocking.
+- Review the change, not the repository: do not report unrelated issues that
+  were already there. Rules meant for agents' workflow do not apply to human
+  authors.
 
 ## API, as found (verified 2026-12-11)
 
@@ -228,6 +263,8 @@ forecasts). Without `series` every series comes back: large.
   clear `RIKSBANK_API_KEY` and point the home directory (and so the default
   cache and the rate-limit ledger) at a temporary folder.
 - `uv run pytest -m live` runs the live smoke test (two requests).
+  Any other live check: at most a few requests, 15 s or more apart
+  (anonymous use allows 5 calls a minute).
 - Add tests for every new behavior; keep coverage healthy.
 
 ## Dependencies
