@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The documentation is published to GitHub Pages, at
+  <https://hmorao95.github.io/riksbank-client/>: the Docs workflow deploys the
+  site on pushes to `main` instead of keeping it as a run artifact.
 - Code moved to the standard wrapper layout (`cli.py`, `client.py`,
   `exceptions.py`, `models.py`): the Fire CLI (`RiksbankCLI`, `main`, `cli`)
   moved from `riksbank/__main__.py` to `riksbank/cli.py`; `python -m riksbank`
