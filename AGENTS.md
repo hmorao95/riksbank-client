@@ -33,7 +33,7 @@ Layout:
 - `tests/`: network-mocked pytest suite; `tests/fixtures/` holds trimmed real
   answers and made-up ones (`tests/fixtures/NOTICE.md` says which).
   `tests/test_live.py` is the one live smoke test, deselected by default.
-- `docs/`: the Sphinx site (built in CI, not deployed).
+- `docs/`: the Sphinx site (built in CI, published to GitHub Pages).
 - `examples/`: runnable examples (they call the live APIs).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
