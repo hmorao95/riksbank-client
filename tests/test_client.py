@@ -13,7 +13,13 @@ from riksbank import (
     RiksbankHTTPError,
     SeriesNotFoundError,
 )
-from riksbank.client import _last_day, _normalise_ids, _segment
+from riksbank.client import (
+    ANONYMOUS_LIMIT,
+    KEYED_LIMIT,
+    _last_day,
+    _normalise_ids,
+    _segment,
+)
 from tests.conftest import (
     EUR,
     MPD,
@@ -218,6 +224,71 @@ def test_cache_is_opt_in(tmp_path, monkeypatch):
     client.get_groups()
     client.get_groups()
     assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_answers_without_data_are_not_cached(tmp_path):
+    """HTTP 204, a SWESTR 404, an HTML page and a non-JSON body are asked again."""
+    add_route(f"{SWEA}/Observations/Latest/NOPE", None, status=204)
+    add_route(f"{SWESTR}/SWESTR", None, status=404)
+    responses.add(
+        responses.GET, f"{SWEA}/Groups", body="<html>x</html>", content_type="text/html"
+    )
+    responses.add(
+        responses.GET, f"{SWEA}/Series", body="nope", content_type="text/plain"
+    )
+    client = RiksbankClient(cache_dir=tmp_path / "cache")
+    for _ in range(2):
+        with pytest.raises(SeriesNotFoundError):
+            client.get_latest("NOPE")
+        assert client.get_swestr(start="2026-12-01").empty
+        with pytest.raises(BlockedError):
+            client.get_groups()
+        with pytest.raises(ValueError, match="not JSON"):
+            client.get_series()
+    assert len(responses.calls) == 8
+    assert not list((tmp_path / "cache").glob("*.json"))
+
+
+@responses.activate
+def test_swea_not_found_is_an_error(client):
+    """A 404 where SWEA always has data is a RiksbankHTTPError."""
+    add_route(f"{SWEA}/Groups", {"statusCode": 404, "message": "Not found"}, status=404)
+    with pytest.raises(RiksbankHTTPError, match="Not found") as info:
+        client.get_groups()
+    assert info.value.status_code == 404
+
+
+@responses.activate
+def test_own_user_agent_through_a_callers_session():
+    """The client's User-Agent is sent even when the caller's session has one."""
+    import requests
+
+    add_route(f"{SWEA}/Groups", "groups_en")
+    session = requests.Session()
+    session.headers["User-Agent"] = "my-app/1.0"
+    RiksbankClient(session=session).get_groups()
+    sent = responses.calls[0].request.headers
+    assert sent["User-Agent"].startswith("Mozilla/5.0 (compatible; riksbank-client/")
+    assert sent["Accept"] == "application/json"
+
+
+def test_repr_without_a_key():
+    """The repr shows the language and whether a key is set."""
+    assert repr(RiksbankClient(lang="sv")) == "RiksbankClient(lang='sv', api_key=False)"
+
+
+def test_throttles_by_access_level():
+    """Keyed and anonymous clients use their own limit and throttle history."""
+    anonymous = RiksbankClient()
+    keyed = RiksbankClient(api_key="secret-key-123456")
+    assert anonymous._throttle.limit is ANONYMOUS_LIMIT
+    assert keyed._throttle.limit is KEYED_LIMIT
+    assert anonymous._throttle_key() == "api.riksbank.se"
+    assert keyed._throttle_key() == "api.riksbank.se-key"
+    assert anonymous._throttle._state is not keyed._throttle._state
+    other = RiksbankClient(base_url="http://localhost:8080/")
+    assert other._throttle_key() == "localhost:8080"
 
 
 # -- catalogue ----------------------------------------------------------------
