@@ -18,33 +18,31 @@ observations in the tidy shape shared with the author's other wrappers).
 from __future__ import annotations
 
 import datetime as dt
-import os
-from importlib import metadata
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 from urllib.parse import quote, urlencode, urlsplit
 
 import pandas as pd
 import requests
-from wrapkit.cache import DiskCache, resolve_cache_dir
+from wrapkit.client import BaseClient
 from wrapkit.frames import as_polars as _to_polars
 from wrapkit.frames import empty_tidy, period_end, period_start, tidy_frame
-from wrapkit.http import RateLimit, RetryPolicy, Throttle, get_with_retries, user_agent
+from wrapkit.http import RateLimit, RetryPolicy
 from wrapkit.incremental import read_existing, select_new, upsert
 from wrapkit.io import write_frame
-from wrapkit.log import RedactFilter, package_logger
+from wrapkit.log import package_logger
 
 from riksbank.exceptions import (
     BlockedError,
     RateLimitExceededError,
+    RiksbankError,
     RiksbankHTTPError,
     SeriesNotFoundError,
 )
 from riksbank.models import Group, LatestObservation, SeriesInfo
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-    from typing import Self
+    from collections.abc import Callable, Iterable
 
     import polars as pl
     from wrapkit.cache import CacheDir
@@ -115,25 +113,17 @@ TIDY_DIMS = ("series_code", "description")
 # them silent until an application (or the CLI) attaches a handler.
 _log = package_logger("riksbank")
 
-# Masks the API key wherever it might appear in a log record (it travels in a
-# header, which is never logged, but a ?subscription-key= query would be).
-_REDACT = RedactFilter(["subscription-key"]).install("riksbank")
-
 # Distribution name, for the polars install hint and the User-Agent.
 _DIST = "riksbank-client"
-
-try:
-    _VERSION = metadata.version(_DIST)
-except metadata.PackageNotFoundError:  # pragma: no cover - not installed
-    _VERSION = "0"
-
-_USER_AGENT = user_agent(_DIST, _VERSION, "https://github.com/hmorao95/riksbank-client")
 
 # The status of a request over the call limit, and of a used-up quota
 # (Azure API Management's quota policy answers 403).
 _TOO_MANY = 429
 _FORBIDDEN = 403
 _UNAUTHORIZED = 401
+# No content (SWEA's unknown series) and not found (SWESTR's "no entry"):
+# answers without data, which _get interprets and the cache never keeps.
+_NO_DATA = frozenset({204, 404})
 
 # Columns of the frames built from the catalogue and the other answers.
 _SERIES_COLUMNS = {
@@ -203,8 +193,12 @@ _FORECAST_COLUMNS = (
 )
 
 
-class RiksbankClient:  # ruff: ignore[too-many-public-methods] - one facade over three APIs
+class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one facade over three APIs
     """A thin, typed wrapper over the Riksbank's SWEA, SWESTR and forecast APIs.
+
+    The session, User-Agent, timeout, retries, the
+    ``Ocp-Apim-Subscription-Key`` header with the key's masking, the throttle
+    and the opt-in cache come from :class:`wrapkit.client.BaseClient`.
 
     Example:
         >>> client = RiksbankClient()
@@ -218,6 +212,24 @@ class RiksbankClient:  # ruff: ignore[too-many-public-methods] - one facade over
         with RiksbankClient() as client:
             latest = client.get_latest(["SEKEURPMI", "SECBREPOEFF"])
     """
+
+    distribution = _DIST
+    project_url = "https://github.com/hmorao95/riksbank-client"
+    default_base_url = DEFAULT_BASE_URL
+    default_timeout = DEFAULT_TIMEOUT
+    retry_policy = RETRY_POLICY
+    logger = _log
+    error_class = RiksbankError
+    key_env = API_KEY_ENV
+    # The key travels in a header; a ?subscription-key= query would be masked
+    # in log records too.
+    key_params = ("subscription-key",)
+    key_header = API_KEY_HEADER
+    default_cache_ttl = DEFAULT_CACHE_TTL
+    # The client's User-Agent is sent even through a caller's session.
+    force_user_agent = True
+    # The limit and the throttle key depend on the key: see _rate_limit and
+    # _throttle_key.
 
     def __init__(  # ruff: ignore[too-many-parameters] - keyword-only configuration
         self,
@@ -266,59 +278,129 @@ class RiksbankClient:  # ruff: ignore[too-many-public-methods] - one facade over
             msg = f"lang must be one of {', '.join(LANGUAGES)}, got {lang!r}."
             raise ValueError(msg)
         self.lang = language
-        # Strip a trailing slash so path joins never produce a double slash.
-        self.base_url = base_url.rstrip("/")
-        self.timeout = timeout
-        key = os.environ.get(API_KEY_ENV, "") if api_key is None else api_key
-        self._api_key = key.strip() or None
-        _REDACT.register(self._api_key)
-        # Reuse the caller's session when given; otherwise create one we own
-        # and are responsible for closing.
-        self._session = session or requests.Session()
-        self._owns_session = session is None
-        host = urlsplit(self.base_url).netloc or self.base_url
-        # One throttle per host and access level, shared by every client in the
-        # process, gates every network request (retries included, cache hits
-        # excluded). Keyed and anonymous calls are counted separately.
-        self._throttle = Throttle(
-            requests_per_second,
-            _log,
-            limit=KEYED_LIMIT if self._api_key else ANONYMOUS_LIMIT,
-            key=f"{host}-key" if self._api_key else host,
-        )
-        self._cache = DiskCache(
-            resolve_cache_dir(cache_dir, "riksbank"), cache_ttl, logger=_log
+        # BaseClient reads the key (``api_key``, else RIKSBANK_API_KEY; blank
+        # means none) and registers it for masking, then builds the session
+        # (closed by ``close`` only when it made it), the cache and the
+        # throttle: one per host and access level, shared by every client in
+        # the process, which gates every network request (retries included,
+        # cache hits excluded).
+        super().__init__(
+            # Strip a trailing slash so path joins never produce a double slash.
+            base_url=base_url.rstrip("/"),
+            timeout=timeout,
+            session=session,
+            api_key=api_key,
+            requests_per_second=requests_per_second,
+            cache_dir=cache_dir,
+            cache_ttl=cache_ttl,
         )
         # The SWEA catalogue, fetched once per client when first needed.
         self._catalogue: dict[str, SeriesInfo] | None = None
-
-    def __enter__(self) -> Self:
-        """Return ``self`` for use in a ``with`` block."""
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        """Close the session on context-manager exit."""
-        self.close()
-
-    def close(self) -> None:
-        """Close the underlying HTTP session if this client created it."""
-        if self._owns_session:
-            self._session.close()
 
     @property
     def has_api_key(self) -> bool:
         """Whether requests carry an API key (the key itself is never exposed)."""
         return self._api_key is not None
 
-    def __repr__(self) -> str:
-        """Describe the client without its API key.
+    @override
+    def _repr_fields(self) -> dict[str, object]:
+        """Return what ``repr`` shows: the language and whether a key is set.
 
         Returns:
-            For example ``RiksbankClient(lang='en', api_key=False)``.
+            ``lang`` and ``api_key`` (``True`` or ``False``, never the key),
+            so ``repr`` reads ``RiksbankClient(lang='en', api_key=False)``.
         """
-        return f"RiksbankClient(lang={self.lang!r}, api_key={self.has_api_key})"
+        return {"lang": self.lang, "api_key": self.has_api_key}
 
     # -- low-level ---------------------------------------------------------
+
+    @override
+    def _rate_limit(self) -> RateLimit:
+        """Return the limit for this client: the keyed one with a key.
+
+        Returns:
+            :data:`KEYED_LIMIT` or :data:`ANONYMOUS_LIMIT`.
+        """
+        return KEYED_LIMIT if self.has_api_key else ANONYMOUS_LIMIT
+
+    @override
+    def _throttle_key(self) -> str:
+        """Return the key the throttle shares its history under.
+
+        Keyed and anonymous calls are counted separately; the name holds the
+        host, never the API key.
+
+        Returns:
+            The base URL's host (``api.riksbank.se``), with ``-key`` appended
+            for a client with a key.
+        """
+        host = urlsplit(self.base_url).netloc or self.base_url
+        return f"{host}-key" if self.has_api_key else host
+
+    @override
+    def _announce(
+        self,
+        method: str,
+        label: str,
+        pairs: list[tuple[str, Any]],
+        body: object = None,
+    ) -> None:
+        """Log a request at DEBUG: method, path and the URL-encoded query.
+
+        Args:
+            method: The HTTP method.
+            label: The path under the base URL, such as ``swea/v1/Groups``.
+            pairs: Its query parameters (the key is a header, never here).
+            body: The request body (none: every request is a GET).
+        """
+        del body
+        self.logger.debug("%s %s %s", method, label, urlencode(pairs))
+
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """Refuse an error answer, or an HTML page, with the package's errors.
+
+        HTTP 204 (no content) and 404 pass: :meth:`_get` decides what they
+        mean for the request. This runs on every answer from the network,
+        before the opt-in cache stores it.
+
+        Args:
+            resp: The answer.
+            label: The request's path (unused: the messages quote the URL).
+
+        Raises:
+            BlockedError: If a success answer is an HTML page.
+        """
+        del label
+        if resp.status_code in _NO_DATA:
+            return
+        if not resp.ok:
+            _raise_for_error(resp, self._redact.redact)
+        if "html" in resp.headers.get("Content-Type", "").lower():
+            msg = (
+                f"The Riksbank answered {resp.url} with an HTML page instead "
+                "of data (a gateway or bot-protection page?). Try again later; "
+                "the client does not try to get past it."
+            )
+            raise BlockedError(msg)
+
+    @override
+    def _cacheable(self, resp: requests.Response) -> bool:
+        """Cache only answers with data: JSON, not HTTP 204 or 404.
+
+        Args:
+            resp: An answer that passed :meth:`_check`.
+
+        Returns:
+            Whether the answer is a success with a JSON body.
+        """
+        if resp.status_code in _NO_DATA:
+            return False
+        try:
+            resp.json()
+        except ValueError:
+            return False
+        return True
 
     def _get(
         self,
@@ -348,49 +430,27 @@ class RiksbankClient:  # ruff: ignore[too-many-public-methods] - one facade over
             BlockedError: If a success answer is an HTML page.
             ValueError: If a success response is not JSON.
         """  # ruff: ignore[extraneous-docstring-exception] - raised by _raise_for_error
-        query = params or []
-        endpoint = f"{api}/{path}"
-        hit, cached = self._cache.get(endpoint, query)
-        if hit:
-            return cached
-        url = f"{self.base_url}/{endpoint}"
-        _log.debug("GET %s %s", endpoint, urlencode(query))
-        headers = {"User-Agent": _USER_AGENT, "Accept": "application/json"}
-        if self._api_key:
-            headers[API_KEY_HEADER] = self._api_key
-        response = get_with_retries(
-            self._session,
-            url,
-            policy=RETRY_POLICY,
-            throttle=self._throttle,
-            logger=_log,
-            label=endpoint,
-            params=query,
-            headers=headers,
-            timeout=self.timeout,
+        # BaseClient sends it (cache lookup, throttle, retries, User-Agent and
+        # key headers), then _check refuses errors and HTML pages, and only
+        # answers with data are cached (_cacheable).
+        response = self._send(
+            "GET",
+            f"{api}/{path}",
+            params=params or [],
+            headers={"Accept": "application/json"},
+            cache=True,
         )
-        response.encoding = "utf-8"
         if response.status_code == requests.codes.no_content or (
             not_found_ok and response.status_code == requests.codes.not_found
         ):
             return None
-        if not response.ok:
-            _raise_for_error(response)
-        if "html" in response.headers.get("Content-Type", "").lower():
-            msg = (
-                f"The Riksbank answered {response.url} with an HTML page instead "
-                "of data (a gateway or bot-protection page?). Try again later; "
-                "the client does not try to get past it."
-            )
-            raise BlockedError(msg)
+        if response.status_code == requests.codes.not_found:
+            _raise_for_error(response, self._redact.redact)
         try:
-            payload = response.json()
+            return response.json()
         except ValueError as exc:
             msg = f"The Riksbank answered {response.url} with a body that is not JSON."
             raise ValueError(msg) from exc
-        # Only successful answers are stored.
-        self._cache.put(endpoint, query, payload)
-        return payload
 
     def _language(self) -> list[tuple[str, str]]:
         """Return the ``language`` query of the SWEA catalogue requests.
@@ -1207,7 +1267,7 @@ class RiksbankClient:  # ruff: ignore[too-many-public-methods] - one facade over
 # --------------------------------------------------------------------------- #
 
 
-def _raise_for_error(response: requests.Response) -> None:
+def _raise_for_error(response: requests.Response, redact: Callable[[str], str]) -> None:
     """Turn a non-success answer into the package's exception.
 
     SWEA answers a bad request with a JSON problem object (``title``,
@@ -1216,6 +1276,7 @@ def _raise_for_error(response: requests.Response) -> None:
 
     Args:
         response: The failed response.
+        redact: Masks the API key in the detail and the URL.
 
     Raises:
         RateLimitExceededError: If the call limit or quota is used up.
@@ -1233,9 +1294,9 @@ def _raise_for_error(response: requests.Response) -> None:
             detail = " ".join(str(p) for p in parts if p)
         else:
             detail = str(body)[:200]
-    detail = _REDACT.redact(detail)
+    detail = redact(detail)
     status = response.status_code
-    url = _REDACT.redact(response.url)
+    url = redact(response.url)
     if status == _TOO_MANY or (status == _FORBIDDEN and "quota" in detail.lower()):
         hint = (
             " The anonymous limit is 5 calls a minute and 1,000 a day; a free API "

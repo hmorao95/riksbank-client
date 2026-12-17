@@ -8,6 +8,9 @@ Client
    :members:
    :undoc-members:
    :show-inheritance:
+   :exclude-members: distribution, project_url, default_base_url,
+      default_timeout, retry_policy, logger, error_class, key_env, key_params,
+      key_header, default_cache_ttl, force_user_agent
 
 Data objects
 ------------

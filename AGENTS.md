@@ -18,8 +18,13 @@ an optional API key and a python-fire CLI.
 Layout:
 
 - `src/riksbank/`: the package.
-  - `client.py`: `RiksbankClient`, the whole HTTP and data layer, plus the
-    frame, bound and incremental helpers.
+  - `client.py`: `RiksbankClient`, a subclass of wrapkit's `BaseClient`
+    (which brings the session, `close` and `with`, the User-Agent, timeout,
+    retries, the throttle, the key header and its masking, and the opt-in
+    cache), with the Riksbank's own parts declared as settings and hooks
+    (`_rate_limit`, `_throttle_key`, `_repr_fields`, `_announce`, `_check`,
+    `_cacheable`), the `_get` choke point, plus the frame, bound and
+    incremental helpers.
   - `models.py`: frozen dataclasses `SeriesInfo`, `Group`,
     `LatestObservation` and the date parser `api_date`.
   - `exceptions.py`: `RiksbankError` and its subclasses.
@@ -37,7 +42,8 @@ Layout:
 - `examples/`: runnable examples (they call the live APIs).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-from PyPI (`wrapkit>=0.7,<0.8` in `pyproject.toml`): the package logger, CLI
+from PyPI (`wrapkit>=0.7,<0.8` in `pyproject.toml`): the client base class
+(`wrapkit.client.BaseClient`), the package logger, CLI
 logging and key redaction (`RedactFilter`), the CLI runner (`wrapkit.cli.run`)
 and `as_text`, the disk cache, retries and the throttle (`RateLimit`, with its
 daily ledger), the User-Agent, the tidy shape's column order/dtypes/sort,
@@ -45,7 +51,7 @@ period bounds (`period_start`/`period_end`), polars conversion, the
 incremental helpers (`read_existing`, `select_new`, `upsert`) and every file
 write (`wrapkit.io.write_frame`; write files only through it). Fix shared bugs
 there, release it to PyPI, then raise the bound here. These stay here: request
-building, the API-key header, response parsing and the error mapping.
+building, the choice of limit by key, response parsing and the error mapping.
 
 ## Setup
 
@@ -118,21 +124,27 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   other refused request `RiksbankHTTPError`, an HTML page instead of data
   `BlockedError`; a malformed success answer is a `ValueError`.
 - **HTTP**: every request goes through the single `RiksbankClient._get` choke
-  point: cache lookup, wrapkit's `get_with_retries` with the shared
-  `Throttle`, the User-Agent and key headers, 204/404 handling, error mapping,
-  the HTML check, then cache store (successes only). Path segments are quoted
+  point, which adds `Accept` and calls `BaseClient._send`: cache lookup,
+  retries with the shared `Throttle` and `RETRY_POLICY`, the User-Agent
+  (`force_user_agent`: even through a caller's session) and the key header
+  (`key_header`), then `RiksbankClient._check` (error mapping and the HTML
+  check; 204 and 404 pass), then the cache store, which `_cacheable` limits
+  to JSON answers with data. `_get` turns 204 (and a SWESTR 404) into
+  `None`. `_announce` logs the URL-encoded query. Path segments are quoted
   with `_segment`.
 - **Rate limits**: `ANONYMOUS_LIMIT` (`per_minute=5, per_day=1000`) and
-  `KEYED_LIMIT` (`per_minute=200`) quote the FAQ. Keyed and anonymous throttles
-  use different keys (`api.riksbank.se`, `api.riksbank.se-key`). Do not loosen
+  `KEYED_LIMIT` (`per_minute=200`) quote the FAQ. `_rate_limit` picks one by
+  the key, and keyed and anonymous throttles use different keys
+  (`_throttle_key`: `api.riksbank.se`, `api.riksbank.se-key`). Do not loosen
   them without a newer published limit.
 - **Cache**: off by default (`cache_dir=None`, the owner's choice). A caller
   opts in with a folder or wrapkit's `DEFAULT_CACHE_DIR`
-  (`~/.cache/riksbank`); six-hour TTL, answers stored unaltered. Keep the
-  default off. (wrapkit's daily request ledger is not a response cache.)
+  (`~/.cache/riksbank`); six-hour TTL, whole answers stored in wrapkit's
+  format. Keep the default off. (wrapkit's daily request ledger is not a response cache.)
 - **Secrets**: the API key comes from the argument or `RIKSBANK_API_KEY`,
   travels only in the `Ocp-Apim-Subscription-Key` header, is registered with
-  the module's `RedactFilter`, is redacted from error messages and never
+  the package logger's `RedactFilter` (by `BaseClient`; `key_params` adds
+  `subscription-key`), is redacted from error messages and never
   appears in `repr`, the cache or the CLI flags. Never commit, log or cache it.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
 - **Imports**: fire is imported lazily (inside wrapkit's `run`) on purpose.
@@ -259,9 +271,13 @@ forecasts). Without `series` every series comes back: large.
   up in the spec's shape, and record which in `tests/fixtures/NOTICE.md`.
   Never commit data of third-party series (Refinitiv, Nasdaq, ...).
 - CLI tests drive `riksbank.cli.main([...])` with an argv list.
-- The autouse fixtures patch wrapkit's sleeps, reset the shared throttle,
-  clear `RIKSBANK_API_KEY` and point the home directory (and so the default
-  cache and the rate-limit ledger) at a temporary folder.
+- `tests/conftest.py` loads `wrapkit.testing` (`pytest_plugins`); its
+  autouse fixtures turn on `wrapkit_sleeps` (sleeps recorded, not slept; the
+  clock moves only by them; the `sleeps` fixture returns them),
+  `wrapkit_fresh_throttles` (fresh throttle history, daily ledgers in the
+  test's folder) and `isolated_home` (the default cache under a temporary
+  home), and clear `RIKSBANK_API_KEY`; `cli_logger_fixture` undoes any CLI
+  logging setup after each test.
 - `uv run pytest -m live` runs the live smoke test (two requests).
   Any other live check: at most a few requests, 15 s or more apart
   (anonymous use allows 5 calls a minute).

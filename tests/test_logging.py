@@ -43,3 +43,21 @@ def test_key_is_masked_in_records(caplog):
         logging.getLogger("riksbank").warning("?subscription-key=abc&x=1")
     assert "secret-key-123456" not in caplog.text
     assert "subscription-key=***" in caplog.text
+
+
+@responses.activate
+def test_request_line_has_the_encoded_query(client, caplog):
+    """The DEBUG request line shows the query URL-encoded, as sent."""
+    from tests.conftest import MPD
+
+    add_route(
+        f"{MPD}/forecasts",
+        {"data": []},
+        params={"series": "SEQGDPNAASA", "policy_round_name": "2026:3"},
+    )
+    with caplog.at_level(logging.DEBUG, logger="riksbank"):
+        client.get_forecasts("SEQGDPNAASA", policy_round="2026:3")
+    assert (
+        "GET monetary_policy_data/v1/forecasts "
+        "series=SEQGDPNAASA&policy_round_name=2026%3A3" in caplog.text
+    )
