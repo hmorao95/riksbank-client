@@ -1,16 +1,22 @@
-"""Tests for file exports and incremental updates."""
+"""This module tests file exports and incremental updates."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pandas as pd
-import pytest
-import responses
+import pandas as pd  # For reading the written files
+import pytest  # For approx and raises
+import responses  # For mocking the Riksbank APIs
 
-from tests.conftest import EUR, SWEA, add_catalogue, add_route, load
+from tests.conftest import (
+    EUR,  # For the EUR code
+    SWEA,  # For the SWEA root
+    add_catalogue,  # For the catalogue answer
+    add_route,  # For mocked answers
+    load,  # For fixture payloads
+)
 
 
 def _obs_route(start: str, rows: list[dict[str, object]] | None = None) -> None:
-    """Register an open-ended observations answer for SEKEURPMI."""
+    """This function registers an open-ended observations answer for SEKEURPMI."""
     add_route(
         f"{SWEA}/Observations/{EUR}/{start}",
         rows if rows is not None else "obs_sekeurpmi",
@@ -19,7 +25,7 @@ def _obs_route(start: str, rows: list[dict[str, object]] | None = None) -> None:
 
 @responses.activate
 def test_exports(client, tmp_path):
-    """CSV, Excel and Parquet files are written through wrapkit."""
+    """This function checks that CSV, Excel and Parquet files are written through wrapkit."""
     add_catalogue()
     _obs_route("2026-11-25")
     assert client.to_csv(tmp_path / "a.csv", EUR, start="2026-11-25") == 13
@@ -33,7 +39,7 @@ def test_exports(client, tmp_path):
 
 @responses.activate
 def test_update_csv_first_run_then_up_to_date(client, tmp_path):
-    """The first run writes everything; a later run with nothing new keeps the file."""
+    """This function checks that the first run writes everything; a later run with nothing new keeps the file."""
     add_catalogue()
     _obs_route("1993-01-04")
     path = tmp_path / "rates.csv"
@@ -50,7 +56,7 @@ def test_update_csv_first_run_then_up_to_date(client, tmp_path):
 
 @responses.activate
 def test_update_csv_appends_and_revises(client, tmp_path):
-    """New dates are appended and changed values overwrite the stored ones."""
+    """This function checks that new dates are appended and changed values overwrite the stored ones."""
     add_catalogue()
     _obs_route("1993-01-04")
     path = tmp_path / "rates.csv"
@@ -71,20 +77,20 @@ def test_update_csv_appends_and_revises(client, tmp_path):
 
 
 def test_update_csv_rejects_negative_lookback(client, tmp_path):
-    """A negative look-back is an error."""
+    """This function checks that a negative look-back is an error."""
     with pytest.raises(ValueError, match="lookback_days"):
         client.update_csv(tmp_path / "x.csv", EUR, lookback_days=-1)
 
 
 def test_update_csv_needs_series_on_first_run(client, tmp_path):
-    """Without a file, the series must be named."""
+    """This function checks that without a file, the series must be named."""
     with pytest.raises(ValueError, match="Provide series"):
         client.update_csv(tmp_path / "x.csv")
 
 
 @responses.activate
 def test_new_observations(client):
-    """Only rows strictly after each stored series' last date come back."""
+    """This function checks that only rows strictly after each stored series' last date come back."""
     add_catalogue()
     _obs_route("1993-01-04")
     have = client.get_observations(EUR)
@@ -100,14 +106,14 @@ def test_new_observations(client):
 
 
 def test_existing_must_be_tidy(client):
-    """A frame without the tidy columns is refused."""
+    """This function checks that a frame without the tidy columns is refused."""
     bad = pd.DataFrame({"date": ["2026-01-01"], "value": [1.0]})
     with pytest.raises(ValueError, match="missing required column"):
         client.new_observations(bad)
 
 
 def test_empty_existing_file(client, tmp_path):
-    """A zero-byte file counts as no data."""
+    """This function checks that a zero-byte file counts as no data."""
     empty = tmp_path / "empty.csv"
     empty.write_text("")
     with pytest.raises(ValueError, match="Provide series"):

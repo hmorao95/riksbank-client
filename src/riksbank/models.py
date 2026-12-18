@@ -1,19 +1,21 @@
-"""Typed data models for the Riksbank APIs.
+"""
+This module defines typed data models for the Riksbank APIs.
 
 These are thin, immutable views over the JSON the services return. Each model
 keeps the raw payload in :attr:`raw` so callers can reach fields that are not
 surfaced as attributes.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt
-from dataclasses import dataclass, field
-from typing import Any
+import datetime as dt  # For the observation and catalogue dates
+from dataclasses import dataclass, field  # For the frozen model classes
+from typing import Any  # For the raw JSON objects the models keep
 
 
 def api_date(value: object, source: str = "Riksbank") -> dt.date:
-    """Read a service date such as ``2026-12-11`` (or a timestamp) as a date.
+    """
+    This function reads a service date such as ``2026-12-11`` (or a timestamp) as a date.
 
     Args:
         value: The date text; only its leading ``YYYY-MM-DD`` is read.
@@ -33,7 +35,8 @@ def api_date(value: object, source: str = "Riksbank") -> dt.date:
 
 
 def _text(value: object) -> str:
-    """Return ``value`` as stripped text (``None`` becomes ``""``).
+    """
+    This function returns ``value`` as stripped text (``None`` becomes ``""``).
 
     Args:
         value: A JSON string (or ``None``).
@@ -46,7 +49,8 @@ def _text(value: object) -> str:
 
 @dataclass(frozen=True)
 class SeriesInfo:
-    """One SWEA series, as the ``Series`` request describes it.
+    """
+    This class holds one SWEA series, as the ``Series`` request describes it.
 
     Attributes:
         series_id: The series identifier, for example ``SEKEURPMI``.
@@ -76,7 +80,8 @@ class SeriesInfo:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SeriesInfo:
-        """Build a :class:`SeriesInfo` from one object of the ``Series`` answer.
+        """
+        This method builds a :class:`SeriesInfo` from one object of the ``Series`` answer.
 
         Args:
             data: The decoded JSON object.
@@ -102,13 +107,14 @@ class SeriesInfo:
 
     @property
     def description(self) -> str:
-        """The most informative short name: the mid description, else the short one."""
+        """This method returns the most informative short name: the mid description, else the short one."""
         return self.mid_description or self.short_description
 
 
 @dataclass(frozen=True)
 class Group:
-    """One node of the SWEA group tree.
+    """
+    This class holds one node of the SWEA group tree.
 
     Attributes:
         group_id: The group identifier.
@@ -129,7 +135,8 @@ class Group:
 
 @dataclass(frozen=True)
 class LatestObservation:
-    """The latest published observation of a SWEA series.
+    """
+    This class is the latest published observation of a SWEA series.
 
     Attributes:
         series_id: The series identifier.
@@ -143,7 +150,8 @@ class LatestObservation:
 
     @classmethod
     def from_dict(cls, series_id: str, data: dict[str, Any]) -> LatestObservation:
-        """Build a :class:`LatestObservation` from an ``Observations/Latest`` answer.
+        """
+        This method builds a :class:`LatestObservation` from an ``Observations/Latest`` answer.
 
         Args:
             series_id: The series asked for (the answer does not repeat it).

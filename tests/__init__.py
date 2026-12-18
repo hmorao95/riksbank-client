@@ -1,1 +1,1 @@
-"""Test-suite for the riksbank package (network-free)."""
+"""This module holds the test-suite for the riksbank package (network-free)."""

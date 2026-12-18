@@ -1,22 +1,23 @@
-"""Exception types raised by the :mod:`riksbank` package."""
+"""This module defines the exception types raised by the :mod:`riksbank` package."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable  # For the missing identifiers type hint
 
 
 class RiksbankError(Exception):
-    """Base class for all errors raised by this package."""
+    """This class is the base class for all errors raised by this package."""
 
 
 class RiksbankHTTPError(RiksbankError):
-    """Raised when a Riksbank API answers with a non-success status code."""
+    """This class is the error raised when a Riksbank API answers with a non-success status code."""
 
     def __init__(self, status_code: int, url: str, message: str = "") -> None:
-        """Store request context alongside the human-readable message.
+        """
+        This method stores request context alongside the human-readable message.
 
         Args:
             status_code: HTTP status code returned by the service.
@@ -35,7 +36,8 @@ class RiksbankHTTPError(RiksbankError):
 
 
 class RateLimitExceededError(RiksbankHTTPError):
-    """Raised when the API refuses a request for exceeding its call limit.
+    """
+    This class is the error raised when the API refuses a request for exceeding its call limit.
 
     Anonymous use allows 5 calls a minute and 1,000 a day per IP address; a
     free API key raises that to 200 a minute and 30,000 a week.
@@ -43,7 +45,8 @@ class RateLimitExceededError(RiksbankHTTPError):
 
 
 class BlockedError(RiksbankError):
-    """Raised when the answer is an HTML page instead of data.
+    """
+    This class is the error raised when the answer is an HTML page instead of data.
 
     That usually means a gateway or bot-protection page. The client does not
     try to get past it.
@@ -51,10 +54,11 @@ class BlockedError(RiksbankError):
 
 
 class SeriesNotFoundError(RiksbankError):
-    """Raised when one or more requested series do not exist."""
+    """This class is the error raised when one or more requested series do not exist."""
 
     def __init__(self, codes: Iterable[str]) -> None:
-        """Record the missing series identifiers.
+        """
+        This method records the missing series identifiers.
 
         Args:
             codes: The identifiers the service does not know.

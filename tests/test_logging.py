@@ -1,23 +1,28 @@
-"""Tests for the library's logging."""
+"""This module tests the library's logging."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import logging
+import logging  # For log levels and the package logger
 
-import responses
+import responses  # For mocking the Riksbank APIs
 
-from tests.conftest import EUR, SWEA, add_catalogue, add_route
+from tests.conftest import (
+    EUR,  # For the EUR code
+    SWEA,  # For the SWEA root
+    add_catalogue,  # For the catalogue answer
+    add_route,  # For mocked answers
+)
 
 
 def test_library_is_silent_by_default():
-    """Importing the package only attaches a NullHandler to its logger."""
+    """This function checks that importing the package only attaches a NullHandler to its logger."""
     log = logging.getLogger("riksbank")
     assert any(isinstance(h, logging.NullHandler) for h in log.handlers)
 
 
 @responses.activate
 def test_requests_and_summaries_are_logged(client, caplog):
-    """Each GET logs its path at DEBUG; each fetch a summary at INFO."""
+    """This function checks that each GET logs its path at DEBUG; each fetch a summary at INFO."""
     add_catalogue()
     add_route(f"{SWEA}/Observations/{EUR}/2026-11-25", "obs_sekeurpmi")
     with caplog.at_level(logging.DEBUG, logger="riksbank"):
@@ -34,8 +39,8 @@ def test_requests_and_summaries_are_logged(client, caplog):
 
 @responses.activate
 def test_key_is_masked_in_records(caplog):
-    """A record that quotes the key shows ``***`` instead."""
-    from riksbank import RiksbankClient
+    """This function checks that a record that quotes the key shows ``***`` instead."""
+    from riksbank import RiksbankClient  # For a client built with a key
 
     RiksbankClient(api_key="secret-key-123456")
     with caplog.at_level(logging.DEBUG, logger="riksbank"):
@@ -47,8 +52,8 @@ def test_key_is_masked_in_records(caplog):
 
 @responses.activate
 def test_request_line_has_the_encoded_query(client, caplog):
-    """The DEBUG request line shows the query URL-encoded, as sent."""
-    from tests.conftest import MPD
+    """This function checks that the DEBUG request line shows the query URL-encoded, as sent."""
+    from tests.conftest import MPD  # For the forecasts API root
 
     add_route(
         f"{MPD}/forecasts",

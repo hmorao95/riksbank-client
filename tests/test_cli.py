@@ -1,47 +1,52 @@
-"""Tests for the ``riksbank`` command line (python-fire), driven through ``main``."""
+"""This module tests the ``riksbank`` command line (python-fire), driven through ``main``."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import logging
+import io  # For reading CSV output from text
+import logging  # For the package logger
 
-import pandas as pd
-import pytest
-import responses
+import pandas as pd  # For parsing CSV output
+import pytest  # For parametrize and raises
+import responses  # For mocking the Riksbank APIs
 
-from riksbank.cli import _codes, _whole, cli, main
+from riksbank.cli import (
+    _codes,  # For flattening Fire's identifiers
+    _whole,  # For the whole-number check
+    cli,  # For the console entry point
+    main,  # For running commands
+)
 from tests.conftest import (
-    EUR,
-    MPD,
-    SWEA,
-    SWESTR,
-    USD,
-    add_catalogue,
-    add_route,
-    load,
+    EUR,  # For the EUR series code
+    MPD,  # For the forecasts API root
+    SWEA,  # For the SWEA API root
+    SWESTR,  # For the SWESTR API root
+    USD,  # For the USD series code
+    add_catalogue,  # For registering the catalogue answer
+    add_route,  # For registering mocked answers
+    load,  # For loading fixture payloads
 )
 
 
 def _frame(text: str) -> pd.DataFrame:
-    """Read CSV output."""
+    """This function reads CSV output."""
     return pd.read_csv(io.StringIO(text))
 
 
 def test_codes_are_flattened():
-    """Fire's tuples and lists of identifiers are unpacked."""
+    """This function checks that Fire's tuples and lists of identifiers are unpacked."""
     assert _codes(("A", ("B", "C"), ["D"])) == ["A", "B", "C", "D"]
 
 
 @pytest.mark.parametrize("bad", ["7", 7.5, True])
 def test_whole_numbers_only(bad):
-    """Only a whole number is accepted."""
+    """This function checks that only a whole number is accepted."""
     with pytest.raises(ValueError, match="--lookback-days"):
         _whole(bad, "--lookback-days")
 
 
 @responses.activate
 def test_latest(capsys):
-    """``riksbank latest`` prints CSV and returns it."""
+    """This function checks that ``riksbank latest`` prints CSV and returns it."""
     add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
     out = main(["latest", EUR])
     assert _frame(out).to_dict("records") == [
@@ -52,7 +57,7 @@ def test_latest(capsys):
 
 @responses.activate
 def test_latest_group_and_comma_codes():
-    """``latest-group`` and ``A,B`` style identifiers."""
+    """This function checks that ``latest-group`` and ``A,B`` style identifiers work."""
     add_route(f"{SWEA}/Observations/Latest/ByGroup/130", "latest_by_group")
     assert len(_frame(main(["latest-group", "130"]))) == 2
     add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
@@ -62,7 +67,7 @@ def test_latest_group_and_comma_codes():
 
 @responses.activate
 def test_catalogue_commands():
-    """``series``, ``search`` and ``groups``."""
+    """This function checks that ``series``, ``search`` and ``groups`` work."""
     add_catalogue()
     add_route(f"{SWEA}/Series/ByGroup/2", load("series_en")[:3])
     add_route(f"{SWEA}/Groups", "groups_en")
@@ -77,7 +82,7 @@ def test_catalogue_commands():
 
 @responses.activate
 def test_observations_wide():
-    """``observations`` with bounds and ``--wide``."""
+    """This function checks that ``observations`` works with bounds and ``--wide``."""
     add_catalogue()
     add_route(f"{SWEA}/Observations/{EUR}/2026-11-25/2026-12-31", "obs_sekeurpmi")
     out = main(
@@ -88,7 +93,7 @@ def test_observations_wide():
 
 @responses.activate
 def test_year_bounds_parsed_as_numbers():
-    """``--start 2026`` (an int to Fire) is read as a year."""
+    """This function checks that ``--start 2026`` (an int to Fire) is read as a year."""
     add_catalogue()
     add_route(f"{SWEA}/Observations/{EUR}/2026-01-01/2026-12-31", "obs_sekeurpmi")
     assert (
@@ -99,7 +104,7 @@ def test_year_bounds_parsed_as_numbers():
 
 @responses.activate
 def test_aggregates_cross_rates_calendar():
-    """``aggregates``, ``cross-rates`` and ``calendar``."""
+    """This function checks that ``aggregates``, ``cross-rates`` and ``calendar`` work."""
     add_catalogue()
     add_route(f"{SWEA}/ObservationAggregates/{EUR}/M/2026-09-01", "agg_sekeurpmi_m")
     add_route(f"{SWEA}/CrossRates/{USD}/{EUR}/2026-12-01", "cross_usd_eur")
@@ -111,7 +116,7 @@ def test_aggregates_cross_rates_calendar():
 
 @responses.activate
 def test_swestr_commands():
-    """``swestr`` and ``swestr-latest``."""
+    """This function checks that ``swestr`` and ``swestr-latest`` work."""
     add_route(f"{SWESTR}/SWESTR", "swestr_range")
     add_route(f"{SWESTR}/latest/SWESTR", "swestr_latest")
     swestr = _frame(main(["swestr", "--start", "2026-12-01"]))
@@ -124,7 +129,7 @@ def test_swestr_commands():
 
 @responses.activate
 def test_forecast_commands():
-    """``policy-rounds``, ``forecast-series`` and ``forecasts``."""
+    """This function checks that ``policy-rounds``, ``forecast-series`` and ``forecasts`` work."""
     add_route(f"{MPD}/forecasts/policy_rounds", "policy_rounds")
     add_route(f"{MPD}/forecasts/series_ids", "forecast_series_ids")
     add_route(f"{MPD}/forecasts", "forecasts_gdp")
@@ -136,7 +141,7 @@ def test_forecast_commands():
 
 @responses.activate
 def test_files_and_incremental(tmp_path):
-    """``to-csv``, ``to-excel``, ``to-parquet``, ``update-csv``, ``new-observations``."""
+    """This function checks that ``to-csv``, ``to-excel``, ``to-parquet``, ``update-csv`` and ``new-observations`` work."""
     add_catalogue()
     add_route(f"{SWEA}/Observations/{EUR}/2026-11-25", "obs_sekeurpmi")
     add_route(f"{SWEA}/Observations/{EUR}/1993-01-04", "obs_sekeurpmi")
@@ -171,7 +176,7 @@ def test_files_and_incremental(tmp_path):
 
 @responses.activate
 def test_cache_dir_flag(tmp_path):
-    """``--cache-dir`` stores answers; ``--no-cache`` wins over it."""
+    """This function checks that ``--cache-dir`` stores answers; ``--no-cache`` wins over it."""
     add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
     cache = tmp_path / "cache"
     main(["--cache-dir", str(cache), "latest", EUR])
@@ -183,7 +188,7 @@ def test_cache_dir_flag(tmp_path):
 
 @responses.activate
 def test_unknown_series_is_a_clean_error(capsys):
-    """An unknown series prints one ``Error:`` line and exits 1."""
+    """This function checks that an unknown series prints one ``Error:`` line and exits 1."""
     add_route(f"{SWEA}/Observations/Latest/NOPE", None, status=204)
     with pytest.raises(SystemExit) as info:
         main(["latest", "NOPE"])
@@ -192,7 +197,7 @@ def test_unknown_series_is_a_clean_error(capsys):
 
 
 def test_bad_language_is_a_clean_error(capsys):
-    """An unknown language is reported, not a traceback."""
+    """This function checks that an unknown language is reported, not a traceback."""
     with pytest.raises(SystemExit):
         main(["--lang", "fr", "latest", EUR])
     assert "lang must be one of en, sv" in capsys.readouterr().err
@@ -200,7 +205,7 @@ def test_bad_language_is_a_clean_error(capsys):
 
 @responses.activate
 def test_log_file_gets_debug_lines(tmp_path):
-    """``--log-file`` keeps a full DEBUG log, including the request."""
+    """This function checks that ``--log-file`` keeps a full DEBUG log, including the request."""
     add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
     log_file = tmp_path / "riksbank.log"
     main(["--log-file", str(log_file), "latest", EUR])
@@ -213,7 +218,7 @@ def test_log_file_gets_debug_lines(tmp_path):
 
 @responses.activate
 def test_key_never_reaches_the_log(tmp_path, monkeypatch, capsys):
-    """With a key from the environment, neither the log nor stderr shows it."""
+    """This function checks that with a key from the environment, neither the log nor stderr shows it."""
     monkeypatch.setenv("RIKSBANK_API_KEY", "secret-key-123456")
     add_route(
         f"{SWEA}/Observations/Latest/{EUR}",
@@ -231,7 +236,7 @@ def test_key_never_reaches_the_log(tmp_path, monkeypatch, capsys):
 
 @responses.activate
 def test_console_entry_point_returns_none(monkeypatch, capsys):
-    """``cli()`` prints once and returns ``None``, so the script exits 0."""
+    """This function checks that ``cli()`` prints once and returns ``None``, so the script exits 0."""
     add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
     monkeypatch.setattr("sys.argv", ["riksbank", "latest", EUR])
     assert cli() is None
