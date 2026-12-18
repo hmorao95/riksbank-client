@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
 - `RiksbankClient` is built on wrapkit's `BaseClient`, which now provides the
   session handling (`close`, `with`), the User-Agent, the timeout, the
   retries, the throttle, the `Ocp-Apim-Subscription-Key` header with the
