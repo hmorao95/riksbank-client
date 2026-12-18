@@ -1,4 +1,5 @@
-"""HTTP client for the Sveriges Riksbank open APIs.
+"""
+This module provides the HTTP client for the Sveriges Riksbank open APIs.
 
 The public entry point is :class:`RiksbankClient`. It wraps three APIs under
 ``https://api.riksbank.se``:
@@ -15,37 +16,60 @@ It returns typed models or :class:`pandas.DataFrame` objects (the SWEA
 observations in the tidy shape shared with the author's other wrappers).
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, overload, override
-from urllib.parse import quote, urlencode, urlsplit
+import datetime as dt  # For dates and day offsets
+from pathlib import Path  # For the export file paths
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For untyped JSON values
+    Literal,  # For the frame shape options
+    overload,  # For the typed observation overloads
+    override,  # For marking BaseClient hook overrides
+)
+from urllib.parse import (
+    quote,  # For encoding path segments
+    urlencode,  # For encoding the logged query
+    urlsplit,  # For the host the throttle is keyed on
+)
 
-import pandas as pd
-import requests
-from wrapkit.client import BaseClient
-from wrapkit.frames import as_polars as _to_polars
-from wrapkit.frames import empty_tidy, period_end, period_start, tidy_frame
-from wrapkit.http import RateLimit, RetryPolicy
-from wrapkit.incremental import read_existing, select_new, upsert
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
+import pandas as pd  # For building and typing DataFrames
+import requests  # For the session and response status codes
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.frames import as_polars as _to_polars  # For converting results to polars
+from wrapkit.frames import (
+    empty_tidy,  # For the empty tidy frame
+    period_end,  # For a period label's last day
+    period_start,  # For a period label's first day
+    tidy_frame,  # For the shared tidy shape
+)
+from wrapkit.http import RateLimit, RetryPolicy  # For request limits and retries
+from wrapkit.incremental import (
+    read_existing,  # For reading a prior extract
+    select_new,  # For picking new rows
+    upsert,  # For merging new rows into a CSV
+)
+from wrapkit.io import write_frame  # For the CSV, Excel and Parquet writers
+from wrapkit.log import package_logger  # For the package logger
 
 from riksbank.exceptions import (
-    BlockedError,
-    RateLimitExceededError,
-    RiksbankError,
-    RiksbankHTTPError,
-    SeriesNotFoundError,
+    BlockedError,  # For HTML answers instead of data
+    RateLimitExceededError,  # For rate-limit and quota refusals
+    RiksbankError,  # For the client's error class
+    RiksbankHTTPError,  # For non-success answers
+    SeriesNotFoundError,  # For unknown series identifiers
 )
-from riksbank.models import Group, LatestObservation, SeriesInfo
+from riksbank.models import (
+    Group,  # For building the group tree
+    LatestObservation,  # For building latest observations
+    SeriesInfo,  # For building the catalogue
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable  # For callable and iterable hints
 
-    import polars as pl
-    from wrapkit.cache import CacheDir
+    import polars as pl  # For the polars DataFrame type hint
+    from wrapkit.cache import CacheDir  # For the cache folder type hint
 
 DEFAULT_BASE_URL = "https://api.riksbank.se"
 DEFAULT_TIMEOUT = 60.0
@@ -194,7 +218,8 @@ _FORECAST_COLUMNS = (
 
 
 class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one facade over three APIs
-    """A thin, typed wrapper over the Riksbank's SWEA, SWESTR and forecast APIs.
+    """
+    This class is a thin, typed wrapper over the Riksbank's SWEA, SWESTR and forecast APIs.
 
     The session, User-Agent, timeout, retries, the
     ``Ocp-Apim-Subscription-Key`` header with the key's masking, the throttle
@@ -243,7 +268,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         cache_dir: CacheDir = None,
         cache_ttl: float = DEFAULT_CACHE_TTL,
     ) -> None:
-        """Configure the client.
+        """
+        This method configures the client.
 
         Args:
             api_key: A free API key from the Riksbank's developer portal. When
@@ -299,12 +325,13 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
 
     @property
     def has_api_key(self) -> bool:
-        """Whether requests carry an API key (the key itself is never exposed)."""
+        """This method tells whether requests carry an API key (the key itself is never exposed)."""
         return self._api_key is not None
 
     @override
     def _repr_fields(self) -> dict[str, object]:
-        """Return what ``repr`` shows: the language and whether a key is set.
+        """
+        This method returns what ``repr`` shows: the language and whether a key is set.
 
         Returns:
             ``lang`` and ``api_key`` (``True`` or ``False``, never the key),
@@ -316,7 +343,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
 
     @override
     def _rate_limit(self) -> RateLimit:
-        """Return the limit for this client: the keyed one with a key.
+        """
+        This method returns the limit for this client: the keyed one with a key.
 
         Returns:
             :data:`KEYED_LIMIT` or :data:`ANONYMOUS_LIMIT`.
@@ -325,7 +353,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
 
     @override
     def _throttle_key(self) -> str:
-        """Return the key the throttle shares its history under.
+        """
+        This method returns the key the throttle shares its history under.
 
         Keyed and anonymous calls are counted separately; the name holds the
         host, never the API key.
@@ -345,7 +374,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         pairs: list[tuple[str, Any]],
         body: object = None,
     ) -> None:
-        """Log a request at DEBUG: method, path and the URL-encoded query.
+        """
+        This method logs a request at DEBUG: method, path and the URL-encoded query.
 
         Args:
             method: The HTTP method.
@@ -358,7 +388,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
 
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
-        """Refuse an error answer, or an HTML page, with the package's errors.
+        """
+        This method refuses an error answer, or an HTML page, with the package's errors.
 
         HTTP 204 (no content) and 404 pass: :meth:`_get` decides what they
         mean for the request. This runs on every answer from the network,
@@ -386,7 +417,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
 
     @override
     def _cacheable(self, resp: requests.Response) -> bool:
-        """Cache only answers with data: JSON, not HTTP 204 or 404.
+        """
+        This method caches only answers with data: JSON, not HTTP 204 or 404.
 
         Args:
             resp: An answer that passed :meth:`_check`.
@@ -410,7 +442,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         *,
         not_found_ok: bool = False,
     ) -> Any:
-        """Perform a GET request (or read the cache) and return the JSON body.
+        """
+        This method performs a GET request (or reads the cache) and returns the JSON body.
 
         Args:
             api: One of :data:`SWEA`, :data:`SWESTR`, :data:`MONETARY_POLICY`.
@@ -453,7 +486,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             raise ValueError(msg) from exc
 
     def _language(self) -> list[tuple[str, str]]:
-        """Return the ``language`` query of the SWEA catalogue requests.
+        """
+        This method returns the ``language`` query of the SWEA catalogue requests.
 
         Returns:
             One parameter pair.
@@ -463,7 +497,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
     # -- SWEA catalogue ----------------------------------------------------
 
     def get_series(self, group_id: int | None = None) -> list[SeriesInfo]:
-        """Fetch the SWEA series catalogue (all series, or one group's).
+        """
+        This method fetches the SWEA series catalogue (all series, or one group's).
 
         Args:
             group_id: Only the series of this group (``Series/ByGroup``);
@@ -478,7 +513,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return [SeriesInfo.from_dict(item) for item in _as_list(payload)]
 
     def _series_catalogue(self) -> dict[str, SeriesInfo]:
-        """Return every series by identifier, fetching the catalogue once.
+        """
+        This method returns every series by identifier, fetching the catalogue once.
 
         Returns:
             The catalogue, keyed by upper-case series identifier.
@@ -491,7 +527,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return self._catalogue
 
     def _infos(self, series_ids: list[str]) -> list[SeriesInfo]:
-        """Look series up in the catalogue.
+        """
+        This method looks series up in the catalogue.
 
         Args:
             series_ids: Normalised identifiers.
@@ -509,7 +546,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return [catalogue[s] for s in series_ids]
 
     def get_series_info(self, series_id: str) -> SeriesInfo:
-        """Return the description of one series, from the catalogue.
+        """
+        This method returns the description of one series, from the catalogue.
 
         Args:
             series_id: The series identifier (case-insensitive).
@@ -520,7 +558,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return self._infos(_normalise_ids(series_id))[0]
 
     def series_frame(self, group_id: int | None = None) -> pd.DataFrame:
-        """Return the series catalogue as a DataFrame.
+        """
+        This method returns the series catalogue as a DataFrame.
 
         Args:
             group_id: Only the series of this group; ``None`` for all.
@@ -533,7 +572,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return _series_to_frame(self.get_series(group_id))
 
     def search_series(self, query: str, *, include_closed: bool = True) -> pd.DataFrame:
-        """Search the series catalogue by words.
+        """
+        This method searches the series catalogue by words.
 
         Every word of ``query`` must appear (case-insensitive) in the series
         identifier, one of its descriptions or its source.
@@ -557,7 +597,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return _series_to_frame(found)
 
     def get_groups(self) -> list[Group]:
-        """Fetch the SWEA group tree, flattened depth-first.
+        """
+        This method fetches the SWEA group tree, flattened depth-first.
 
         Returns:
             One :class:`Group` per node, the root first, each followed by its
@@ -571,7 +612,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return groups
 
     def groups_frame(self) -> pd.DataFrame:
-        """Return the group tree as a DataFrame.
+        """
+        This method returns the group tree as a DataFrame.
 
         Returns:
             Columns ``group_id``, ``name``, ``description``, ``parent_id``
@@ -596,7 +638,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
     # -- SWEA latest values ------------------------------------------------
 
     def get_latest(self, series_ids: str | Iterable[str]) -> list[LatestObservation]:
-        """Fetch the latest observation of one or more series.
+        """
+        This method fetches the latest observation of one or more series.
 
         One request per series (``Observations/Latest``).
 
@@ -624,7 +667,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return values
 
     def latest_frame(self, series_ids: str | Iterable[str]) -> pd.DataFrame:
-        """Fetch the latest observations as a DataFrame, one row per series.
+        """
+        This method fetches the latest observations as a DataFrame, one row per series.
 
         Args:
             series_ids: Series identifiers (see :meth:`get_latest`).
@@ -639,7 +683,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return _dated(pd.DataFrame(rows, columns=["series_code", "date", "value"]))
 
     def latest_by_group(self, group_id: int) -> pd.DataFrame:
-        """Fetch the latest observation of every series in a group (one request).
+        """
+        This method fetches the latest observation of every series in a group (one request).
 
         Args:
             group_id: The group, for example ``130`` (currencies against SEK).
@@ -692,7 +737,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         wide: bool = False,
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
-        """Fetch observations of one or more series as a tidy DataFrame.
+        """
+        This method fetches observations of one or more series as a tidy DataFrame.
 
         The catalogue is fetched once per client (one request) for the
         descriptions and first dates, then each series takes one request.
@@ -732,7 +778,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
     def _observations(
         self, info: SeriesInfo, low: dt.date | None, high: dt.date | None
     ) -> pd.DataFrame:
-        """Fetch one series' observations between two dates.
+        """
+        This method fetches one series' observations between two dates.
 
         Args:
             info: The series.
@@ -771,7 +818,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         end: str | None = None,
         wide: bool = False,
     ) -> int:
-        """Fetch observations and write them to a CSV file.
+        """
+        This method fetches observations and writes them to a CSV file.
 
         Args:
             path: Destination CSV path.
@@ -797,7 +845,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         end: str | None = None,
         wide: bool = False,
     ) -> int:
-        """Fetch observations and write them to an Excel workbook (sheet ``data``).
+        """
+        This method fetches observations and writes them to an Excel workbook (sheet ``data``).
 
         Args:
             path: Destination ``.xlsx`` path.
@@ -823,7 +872,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         end: str | None = None,
         wide: bool = False,
     ) -> Path:
-        """Fetch observations and write them to a Parquet file.
+        """
+        This method fetches observations and writes them to a Parquet file.
 
         Args:
             path: Destination ``.parquet`` path.
@@ -850,7 +900,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         start: str | None = None,
         end: str | None = None,
     ) -> pd.DataFrame:
-        """Fetch weekly, monthly, quarterly or yearly aggregates of a series.
+        """
+        This method fetches weekly, monthly, quarterly or yearly aggregates of a series.
 
         The service computes them from the daily observations; a period that
         has not ended yet is left out.
@@ -903,7 +954,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         start: str,
         end: str | None = None,
     ) -> pd.DataFrame:
-        """Fetch the cross rate of two currencies, computed against the krona.
+        """
+        This method fetches the cross rate of two currencies, computed against the krona.
 
         For example ``get_cross_rates("SEKUSDPMI", "SEKEURPMI", ...)`` gives
         the price of one US dollar in euros.
@@ -931,7 +983,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return _dated(pd.DataFrame(rows, columns=["date", "base", "quote", "value"]))
 
     def calendar_days(self, start: str, end: str | None = None) -> pd.DataFrame:
-        """Fetch the Swedish banking-day calendar.
+        """
+        This method fetches the Swedish banking-day calendar.
 
         Args:
             start: First date or period.
@@ -964,7 +1017,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         end: str | None = None,
         all_publications: bool = False,
     ) -> pd.DataFrame:
-        """Fetch SWESTR, its compounded averages or its index over a period.
+        """
+        This method fetches SWESTR, its compounded averages or its index over a period.
 
         Args:
             rate_id: ``SWESTR`` (default), a compounded average
@@ -1007,7 +1061,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return frame
 
     def swestr_latest(self, rate_id: str = "SWESTR") -> pd.DataFrame:
-        """Fetch the latest publication of SWESTR, an average or the index.
+        """
+        This method fetches the latest publication of SWESTR, an average or the index.
 
         Args:
             rate_id: See :meth:`get_swestr`.
@@ -1025,7 +1080,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
     # -- Monetary policy forecasts -----------------------------------------
 
     def policy_rounds(self) -> list[str]:
-        """List the monetary policy rounds that have forecasts.
+        """
+        This method lists the monetary policy rounds that have forecasts.
 
         Returns:
             Round names such as ``"2026:3"``, as the service orders them.
@@ -1034,7 +1090,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         return [str(r) for r in payload.get("data") or []]
 
     def forecast_series(self) -> pd.DataFrame:
-        """List the series of the Monetary Policy Report forecasts.
+        """
+        This method lists the series of the Monetary Policy Report forecasts.
 
         Identifiers read COUNTRY-FREQUENCY-AREA-DECOMPOSITION-UNIT-ADJUSTED,
         for example ``SEQGDPNAASA`` (Swedish quarterly GDP, seasonally
@@ -1071,7 +1128,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         *,
         policy_round: str | None = None,
     ) -> pd.DataFrame:
-        """Fetch Monetary Policy Report forecasts and outcomes, by vintage.
+        """
+        This method fetches Monetary Policy Report forecasts and outcomes, by vintage.
 
         Each policy round's vintage holds the outcomes up to its forecast
         cut-off date and the forecasts after it. One request per series;
@@ -1112,7 +1170,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         existing: pd.DataFrame | str | Path | None,
         series_ids: str | Iterable[str] | None = None,
     ) -> pd.DataFrame:
-        """Return only the observations newer than what ``existing`` holds.
+        """
+        This method returns only the observations newer than what ``existing`` holds.
 
         For each series the latest stored ``date`` is the cutoff and only
         strictly later rows are returned; series absent from ``existing`` come
@@ -1138,7 +1197,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         *,
         lookback_days: int = DEFAULT_LOOKBACK_DAYS,
     ) -> pd.DataFrame:
-        """Incrementally update a tidy CSV file in place.
+        """
+        This method incrementally updates a tidy CSV file in place.
 
         On the first run (file missing) the full history is written. Later
         runs fetch, for each series, the observations from ``lookback_days``
@@ -1204,7 +1264,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         *,
         lookback_days: int | None,
     ) -> pd.DataFrame:
-        """Fetch the target series, keeping rows past each stored series' cutoff.
+        """
+        This method fetches the target series, keeping rows past each stored series' cutoff.
 
         The cutoff is the latest date ``existing_df`` holds for the series.
         With ``lookback_days=None`` only rows strictly after it are kept;
@@ -1268,7 +1329,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
 
 
 def _raise_for_error(response: requests.Response, redact: Callable[[str], str]) -> None:
-    """Turn a non-success answer into the package's exception.
+    """
+    This function turns a non-success answer into the package's exception.
 
     SWEA answers a bad request with a JSON problem object (``title``,
     ``status``, ``detail``); the API gateway answers a refused call with
@@ -1309,7 +1371,8 @@ def _raise_for_error(response: requests.Response, redact: Callable[[str], str]) 
 
 
 def _as_list(payload: Any) -> list[dict[str, Any]]:
-    """Check that a payload is a list of objects (``None`` counts as empty).
+    """
+    This function checks that a payload is a list of objects (``None`` counts as empty).
 
     Args:
         payload: The decoded JSON, or ``None`` for no content.
@@ -1329,7 +1392,8 @@ def _as_list(payload: Any) -> list[dict[str, Any]]:
 
 
 def _as_dict(payload: Any) -> dict[str, Any]:
-    """Check that a payload is one object.
+    """
+    This function checks that a payload is one object.
 
     Args:
         payload: The decoded JSON.
@@ -1347,7 +1411,8 @@ def _as_dict(payload: Any) -> dict[str, Any]:
 
 
 def _normalise_ids(series_ids: str | Iterable[str]) -> list[str]:
-    """Turn a series argument into a list of distinct upper-case identifiers.
+    """
+    This function turns a series argument into a list of distinct upper-case identifiers.
 
     Args:
         series_ids: One identifier, a comma-separated string, or an iterable.
@@ -1372,7 +1437,8 @@ def _normalise_ids(series_ids: str | Iterable[str]) -> list[str]:
 
 
 def _segment(value: str) -> str:
-    """Percent-encode a value for use as one path segment.
+    """
+    This function percent-encodes a value for use as one path segment.
 
     Args:
         value: The raw text.
@@ -1384,7 +1450,8 @@ def _segment(value: str) -> str:
 
 
 def _first_day(label: str | None) -> dt.date | None:
-    """Return the first day of a date or period label.
+    """
+    This function returns the first day of a date or period label.
 
     Args:
         label: ``"2024"``, ``"2024-Q2"``, ``"2024-06"``, ``"2024-06-15"``, or
@@ -1399,7 +1466,8 @@ def _first_day(label: str | None) -> dt.date | None:
 
 
 def _last_day(label: str | None) -> dt.date | None:
-    """Return the last day a date or period label covers.
+    """
+    This function returns the last day a date or period label covers.
 
     A full date is itself; a year, quarter or month ends the day before the
     next one starts.
@@ -1420,7 +1488,8 @@ def _last_day(label: str | None) -> dt.date | None:
 
 
 def _iso(day: dt.date | None) -> str:
-    """Format a required date bound.
+    """
+    This function formats a required date bound.
 
     Args:
         day: The date.
@@ -1438,7 +1507,8 @@ def _iso(day: dt.date | None) -> str:
 
 
 def _later(one: dt.date | None, two: dt.date | None) -> dt.date | None:
-    """Return the later of two optional dates.
+    """
+    This function returns the later of two optional dates.
 
     Args:
         one: A date or ``None``.
@@ -1452,7 +1522,8 @@ def _later(one: dt.date | None, two: dt.date | None) -> dt.date | None:
 
 
 def _haystack(info: SeriesInfo) -> str:
-    """Return the lower-case text a catalogue search looks in.
+    """
+    This function returns the lower-case text a catalogue search looks in.
 
     Args:
         info: A series.
@@ -1471,7 +1542,8 @@ def _haystack(info: SeriesInfo) -> str:
 
 
 def _series_to_frame(infos: list[SeriesInfo]) -> pd.DataFrame:
-    """Build the catalogue frame.
+    """
+    This function builds the catalogue frame.
 
     Args:
         infos: Series descriptions.
@@ -1493,7 +1565,8 @@ def _series_to_frame(infos: list[SeriesInfo]) -> pd.DataFrame:
 def _flatten_group(
     node: dict[str, Any], parent: int | None, depth: int, out: list[Group]
 ) -> None:
-    """Append a group and, depth-first, its children to ``out``.
+    """
+    This function appends a group and, depth-first, its children to ``out``.
 
     Args:
         node: One ``GroupHierarchy`` object.
@@ -1518,7 +1591,8 @@ def _flatten_group(
 
 
 def _dated(frame: pd.DataFrame) -> pd.DataFrame:
-    """Type a frame's ``date`` and ``value`` columns.
+    """
+    This function types a frame's ``date`` and ``value`` columns.
 
     Args:
         frame: A frame with ``date`` and ``value`` columns.
@@ -1532,7 +1606,8 @@ def _dated(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _concat_tidy(frames: list[pd.DataFrame]) -> pd.DataFrame:
-    """Join tidy frames into one, in the shared shape and order.
+    """
+    This function joins tidy frames into one, in the shared shape and order.
 
     Args:
         frames: Tidy frames (some may be empty).
@@ -1547,7 +1622,8 @@ def _concat_tidy(frames: list[pd.DataFrame]) -> pd.DataFrame:
 
 
 def _to_wide(frame: pd.DataFrame) -> pd.DataFrame:
-    """Pivot a tidy frame to ``date`` plus one column per series code.
+    """
+    This function pivots a tidy frame to ``date`` plus one column per series code.
 
     Args:
         frame: A tidy frame.
@@ -1569,7 +1645,8 @@ def _to_wide(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _swestr_kind(rate_id: str) -> str:
-    """Return the SWESTR path prefix of an identifier.
+    """
+    This function returns the SWESTR path prefix of an identifier.
 
     Args:
         rate_id: An upper-case identifier.
@@ -1586,7 +1663,8 @@ def _swestr_kind(rate_id: str) -> str:
 
 
 def _swestr_frame(rate_id: str, rows: list[dict[str, Any]]) -> pd.DataFrame:
-    """Build the SWESTR frame.
+    """
+    This function builds the SWESTR frame.
 
     Args:
         rate_id: The identifier asked for.
@@ -1621,7 +1699,8 @@ def _swestr_frame(rate_id: str, rows: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def _forecast_rows(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Flatten the forecast answer into one row per series, round and date.
+    """
+    This function flattens the forecast answer into one row per series, round and date.
 
     Args:
         data: The answer's ``data`` list.
@@ -1653,7 +1732,8 @@ def _forecast_rows(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _forecast_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
-    """Type and sort the forecast rows.
+    """
+    This function types and sorts the forecast rows.
 
     Args:
         rows: As :func:`_forecast_rows` returns.
@@ -1672,7 +1752,8 @@ def _forecast_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def _load_existing(existing: pd.DataFrame | str | Path | None) -> pd.DataFrame:
-    """Read the ``existing`` argument into a tidy frame.
+    """
+    This function reads the ``existing`` argument into a tidy frame.
 
     Args:
         existing: A tidy DataFrame, a CSV path, or ``None``.

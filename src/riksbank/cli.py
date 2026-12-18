@@ -1,4 +1,5 @@
-"""Command-line interface for the :mod:`riksbank` package, powered by python-fire.
+"""
+This module provides the command-line interface for the :mod:`riksbank` package, powered by python-fire.
 
 `Fire <https://github.com/google/python-fire>`_ turns the :class:`RiksbankCLI`
 class into a CLI: each public method becomes a subcommand and its parameters
@@ -35,23 +36,29 @@ Examples:
         riksbank update-csv rates.csv
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import sys
-from typing import TYPE_CHECKING, Any
+import io  # For rewrapping stdout and stderr as UTF-8
+import sys  # For the standard output streams
+from typing import TYPE_CHECKING, Any  # For type-only imports and Fire's untyped values
 
-import pandas as pd
-import requests
-from wrapkit.cli import as_text, run
-from wrapkit.http import QuotaExhausted
-from wrapkit.log import configure_logging, package_logger
+import pandas as pd  # For rendering frames as CSV
+import requests  # For network errors reported as one line
+from wrapkit.cli import as_text, run  # For CSV text output and running Fire
+from wrapkit.http import QuotaExhausted  # For the quota error reported as one line
+from wrapkit.log import (
+    configure_logging,  # For attaching the CLI log handlers
+    package_logger,  # For the package logger
+)
 
-from riksbank.client import DEFAULT_LOOKBACK_DAYS, RiksbankClient
-from riksbank.exceptions import RiksbankError
+from riksbank.client import (
+    DEFAULT_LOOKBACK_DAYS,  # For the look-back default
+    RiksbankClient,  # For the client the CLI drives
+)
+from riksbank.exceptions import RiksbankError  # For package errors reported as one line
 
 if TYPE_CHECKING:
-    from wrapkit.cache import CacheDir
+    from wrapkit.cache import CacheDir  # For the cache folder type hint
 
 # The package logger (the client logs to it); the CLI attaches its handlers here.
 _log = package_logger("riksbank")
@@ -66,7 +73,8 @@ _BOOL_FLAGS = ("wide", "no_cache", "open_only", "all_publications")
 
 
 def _codes(values: tuple[Any, ...]) -> list[str]:
-    """Flatten the positional series identifiers Fire hands over into text.
+    """
+    This function flattens the positional series identifiers Fire hands over into text.
 
     Fire reads ``riksbank latest A,B`` (or ``[A,B]``) as one tuple (list)
     argument rather than two identifiers, so nested tuples and lists are
@@ -88,7 +96,8 @@ def _codes(values: tuple[Any, ...]) -> list[str]:
 
 
 def _whole(value: Any, flag: str) -> int:
-    """Validate a whole-number flag.
+    """
+    This function validates a whole-number flag.
 
     Args:
         value: What Fire parsed (an int, or text it could not read as one).
@@ -107,7 +116,8 @@ def _whole(value: Any, flag: str) -> int:
 
 
 def _csv(frame: pd.DataFrame) -> str:
-    """Render a frame as CSV text with ISO dates.
+    """
+    This function renders a frame as CSV text with ISO dates.
 
     Args:
         frame: Any result frame.
@@ -124,7 +134,7 @@ def _csv(frame: pd.DataFrame) -> str:
 
 
 class RiksbankCLI:
-    """Query the Sveriges Riksbank open APIs from the command line."""
+    """This class queries the Sveriges Riksbank open APIs from the command line."""
 
     def __init__(
         self,
@@ -135,7 +145,8 @@ class RiksbankCLI:
         cache_dir: str | None = None,
         no_cache: bool = False,
     ) -> None:
-        """Capture options shared by every subcommand and set up logging.
+        """
+        This method captures options shared by every subcommand and sets up logging.
 
         Args:
             lang: Language of the SWEA catalogue (``en`` or ``sv``).
@@ -159,7 +170,8 @@ class RiksbankCLI:
         self._no_cache = no_cache
 
     def _client(self) -> RiksbankClient:
-        """Build a client configured with the shared options.
+        """
+        This method builds a client configured with the shared options.
 
         Returns:
             A new :class:`RiksbankClient` (with the key from the environment).
@@ -176,7 +188,8 @@ class RiksbankCLI:
     # -- catalogue ---------------------------------------------------------
 
     def series(self, group: int | None = None) -> str:
-        """List the SWEA series (all, or one group's) as CSV.
+        """
+        This method lists the SWEA series (all, or one group's) as CSV.
 
         Args:
             group: Only the series of this group id.
@@ -189,7 +202,8 @@ class RiksbankCLI:
             return _csv(client.series_frame(group_id))
 
     def search(self, query: str, open_only: bool = False) -> str:
-        """Search the SWEA catalogue; every word must match.
+        """
+        This method searches the SWEA catalogue; every word must match.
 
         Args:
             query: Words to look for (in identifiers, descriptions, source).
@@ -202,7 +216,8 @@ class RiksbankCLI:
             return _csv(client.search_series(str(query), include_closed=not open_only))
 
     def groups(self) -> str:
-        """List the SWEA group tree as CSV.
+        """
+        This method lists the SWEA group tree as CSV.
 
         Returns:
             One row per group (id, name, description, parent, depth).
@@ -213,7 +228,8 @@ class RiksbankCLI:
     # -- SWEA data ---------------------------------------------------------
 
     def latest(self, *series: str) -> str:
-        """Show the latest observation of one or more series as CSV.
+        """
+        This method shows the latest observation of one or more series as CSV.
 
         Args:
             *series: SWEA series identifiers.
@@ -225,7 +241,8 @@ class RiksbankCLI:
             return _csv(client.latest_frame(_codes(series)))
 
     def latest_group(self, group: int) -> str:
-        """Show the latest observation of every series in a group as CSV.
+        """
+        This method shows the latest observation of every series in a group as CSV.
 
         Args:
             group: The group id (``130``: currencies against SEK).
@@ -243,7 +260,8 @@ class RiksbankCLI:
         end: str | None = None,
         wide: bool = False,
     ) -> str:
-        """Fetch observations and return them as CSV text (printed to stdout).
+        """
+        This method fetches observations and returns them as CSV text (printed to stdout).
 
         Args:
             *series: SWEA series identifiers.
@@ -267,7 +285,8 @@ class RiksbankCLI:
         start: str | None = None,
         end: str | None = None,
     ) -> str:
-        """Fetch weekly, monthly, quarterly or yearly aggregates as CSV.
+        """
+        This method fetches weekly, monthly, quarterly or yearly aggregates as CSV.
 
         Args:
             series: A SWEA series identifier.
@@ -290,7 +309,8 @@ class RiksbankCLI:
     def cross_rates(
         self, base: str, quote: str, start: str, end: str | None = None
     ) -> str:
-        """Fetch the cross rate of two currencies as CSV.
+        """
+        This method fetches the cross rate of two currencies as CSV.
 
         Args:
             base: The series of the currency priced (``SEKUSDPMI``).
@@ -308,7 +328,8 @@ class RiksbankCLI:
         return _csv(frame)
 
     def calendar(self, start: str, end: str | None = None) -> str:
-        """Show the Swedish banking-day calendar as CSV.
+        """
+        This method shows the Swedish banking-day calendar as CSV.
 
         Args:
             start: First date or period.
@@ -329,7 +350,8 @@ class RiksbankCLI:
         end: str | None = None,
         all_publications: bool = False,
     ) -> str:
-        """Fetch SWESTR, a compounded average or the index as CSV.
+        """
+        This method fetches SWESTR, a compounded average or the index as CSV.
 
         Args:
             rate_id: ``SWESTR``, ``SWESTRAVG1W`` ... ``SWESTRAVG6M`` or
@@ -351,7 +373,8 @@ class RiksbankCLI:
         return _csv(frame)
 
     def swestr_latest(self, rate_id: str = "SWESTR") -> str:
-        """Show the latest SWESTR publication (or an average's, the index's).
+        """
+        This method shows the latest SWESTR publication (or an average's, the index's).
 
         Args:
             rate_id: See ``swestr``.
@@ -363,7 +386,8 @@ class RiksbankCLI:
             return _csv(client.swestr_latest(str(rate_id)))
 
     def policy_rounds(self) -> list[str]:
-        """List the monetary policy rounds that have forecasts.
+        """
+        This method lists the monetary policy rounds that have forecasts.
 
         Returns:
             The round names, one per line.
@@ -372,7 +396,8 @@ class RiksbankCLI:
             return client.policy_rounds()
 
     def forecast_series(self) -> str:
-        """List the Monetary Policy Report forecast series as CSV.
+        """
+        This method lists the Monetary Policy Report forecast series as CSV.
 
         Returns:
             One row per series, with its description and unit.
@@ -381,7 +406,8 @@ class RiksbankCLI:
             return _csv(client.forecast_series())
 
     def forecasts(self, *series: str, policy_round: str | None = None) -> str:
-        """Fetch forecasts and outcomes by policy round as CSV.
+        """
+        This method fetches forecasts and outcomes by policy round as CSV.
 
         Args:
             *series: Forecast series; all of them when omitted (large).
@@ -405,7 +431,8 @@ class RiksbankCLI:
         end: str | None = None,
         wide: bool = False,
     ) -> str:
-        """Write observations to a CSV file (``riksbank to-csv PATH SERIES...``).
+        """
+        This method writes observations to a CSV file (``riksbank to-csv PATH SERIES...``).
 
         Args:
             output: Destination CSV path.
@@ -435,7 +462,8 @@ class RiksbankCLI:
         end: str | None = None,
         wide: bool = False,
     ) -> str:
-        """Write observations to an Excel workbook (``riksbank to-excel PATH SERIES...``).
+        """
+        This method writes observations to an Excel workbook (``riksbank to-excel PATH SERIES...``).
 
         Args:
             output: Destination ``.xlsx`` path.
@@ -465,7 +493,8 @@ class RiksbankCLI:
         end: str | None = None,
         wide: bool = False,
     ) -> str:
-        """Write observations to a Parquet file (``riksbank to-parquet PATH SERIES...``).
+        """
+        This method writes observations to a Parquet file (``riksbank to-parquet PATH SERIES...``).
 
         Args:
             output: Destination ``.parquet`` path.
@@ -493,7 +522,8 @@ class RiksbankCLI:
         *series: str,
         lookback_days: int = DEFAULT_LOOKBACK_DAYS,
     ) -> str:
-        """Incrementally update a tidy CSV in place.
+        """
+        This method incrementally updates a tidy CSV in place.
 
         Args:
             path: The CSV to create or extend.
@@ -511,7 +541,8 @@ class RiksbankCLI:
         return f"Added or revised {len(changed)} observations in {path}"
 
     def new_observations(self, existing: str, *series: str) -> str:
-        """Print (as CSV) only the observations newer than those in a CSV.
+        """
+        This method prints (as CSV) only the observations newer than those in a CSV.
 
         Args:
             existing: A CSV previously written by this library.
@@ -527,7 +558,8 @@ class RiksbankCLI:
 
 
 def main(argv: list[str] | None = None) -> Any:
-    """Entry point for the ``riksbank`` console script.
+    """
+    This function is the entry point for the ``riksbank`` console script.
 
     Args:
         argv: Optional argument list; defaults to ``sys.argv`` when ``None``.
@@ -558,7 +590,8 @@ def main(argv: list[str] | None = None) -> Any:
 
 
 def _utf8_pipes() -> None:
-    """Write UTF-8 to stdout and stderr when they are pipes or files.
+    """
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so Swedish text piped to another program or redirected to a
@@ -573,7 +606,8 @@ def _utf8_pipes() -> None:
 
 
 def cli() -> None:
-    """Run the ``riksbank`` console script (and ``python -m riksbank``).
+    """
+    This function runs the ``riksbank`` console script (and ``python -m riksbank``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``, which would print a command's output a second time, to
