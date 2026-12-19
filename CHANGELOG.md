@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client
+  receives is now recorded with its time and hashes, and the client can record
+  and replay snapshots; files written through `wrapkit.io.write_frame` are now
+  the same bytes on every run and OS (CSV with `\n` line endings).
 - The README's credit example and the fixtures' NOTICE.md now give the
   retrieval date with the source, as the Riksbank's open-data page asks
   ("Source: Sveriges Riksbank, SEKEURPMI, retrieved 2026-12-19").
