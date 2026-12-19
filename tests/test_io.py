@@ -5,6 +5,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import pandas as pd  # For reading the written files
 import pytest  # For approx and raises
 import responses  # For mocking the Riksbank APIs
+from wrapkit.incremental import SchemaChangeError  # For the refused column change
 
 from tests.conftest import (
     EUR,  # For the EUR code
@@ -74,6 +75,38 @@ def test_update_csv_appends_and_revises(client, tmp_path):
     stored = pd.read_csv(path)
     assert len(stored) == 14
     assert stored["value"].iloc[-2] == pytest.approx(11.3)
+
+
+@responses.activate
+def test_update_csv_empty_answer_keeps_file(client, tmp_path):
+    """This function checks that an empty answer leaves a stored file byte-identical."""
+    add_catalogue()
+    _obs_route("1993-01-04")
+    path = tmp_path / "rates.csv"
+    client.update_csv(path, EUR)
+    written = path.read_bytes()
+    assert b"\r\n" not in written
+    _obs_route("2026-12-11", [])
+    assert client.update_csv(path, lookback_days=0).empty
+    assert path.read_bytes() == written
+
+
+@responses.activate
+def test_update_csv_refuses_other_columns(client, tmp_path):
+    """This function checks that a stored file with other columns raises SchemaChangeError and is left alone."""
+    add_catalogue()
+    _obs_route("1993-01-04")
+    path = tmp_path / "rates.csv"
+    client.update_csv(path, EUR)
+    stored = pd.read_csv(path)
+    stored["source"] = "manual"
+    stored.to_csv(path, index=False)
+    written = path.read_bytes()
+    rows = load("obs_sekeurpmi")
+    _obs_route("2026-12-11", rows[-1:])
+    with pytest.raises(SchemaChangeError, match="source"):
+        client.update_csv(path, lookback_days=0)
+    assert path.read_bytes() == written
 
 
 def test_update_csv_rejects_negative_lookback(client, tmp_path):

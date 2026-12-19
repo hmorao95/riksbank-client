@@ -46,8 +46,7 @@ from wrapkit.frames import (
 from wrapkit.http import RateLimit, RetryPolicy  # For request limits and retries
 from wrapkit.incremental import (
     read_existing,  # For reading a prior extract
-    select_new,  # For picking new rows
-    upsert,  # For merging new rows into a CSV
+    update_frame,  # For updating a CSV
 )
 from wrapkit.io import write_frame  # For the CSV, Excel and Parquet writers
 from wrapkit.log import package_logger  # For the package logger
@@ -1206,7 +1205,10 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         file holds. Rows are upserted on series and date: new dates are
         appended and changed values overwrite the stored ones; older history
         is kept as stored. Series not yet in the file are added in full. The
-        file is left untouched when nothing is new or changed.
+        file is left untouched when nothing is new or changed. The update is
+        wrapkit's ``update_frame``: the file has the same bytes on every run,
+        and a stored file with other columns than the tidy shape raises
+        ``wrapkit.incremental.SchemaChangeError``.
 
         Args:
             path: The CSV file to create or update.
@@ -1229,33 +1231,30 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         existed = csv_path.exists()
         existing_df = _load_existing(csv_path if existed else None)
         fresh = self._fetch_after(existing_df, series_ids, lookback_days=lookback_days)
-        keys = ["series_code", "date"]
-        changed = select_new(
-            fresh,
-            existing_df,
-            keys,
-            ["value", "unit", "description"],
-            date_cols=["date"],
-        )
-        if changed.empty and existed:
+        if fresh.empty and existed:
+            # Nothing fetched: the stored file is left as it is.
             _log.info("%s is already up to date", csv_path)
-            return changed
-        combined = (
-            changed
-            if existing_df.empty
-            else upsert(existing_df, changed, keys, date_cols=["date"])
+            return fresh
+        result = update_frame(
+            csv_path,
+            fresh,
+            ["series_code", "date"],
+            [*TIDY_DIMS, "date"],
+            value_cols=["value", "unit", "description"],
+            number_cols=["value"],
         )
-        write_frame(tidy_frame(combined, TIDY_DIMS), csv_path, "csv")
-        if existed:
+        if result.created:
+            _log.info("Created %s with %d rows", csv_path, result.rows)
+        elif not result.written:
+            _log.info("%s is already up to date", csv_path)
+        else:
             _log.info(
                 "Added or revised %d observations in %s (%d rows total)",
-                len(changed),
+                len(result.changes),
                 csv_path,
-                len(combined),
+                result.rows,
             )
-        else:
-            _log.info("Created %s with %d rows", csv_path, len(combined))
-        return changed
+        return result.changes
 
     def _fetch_after(
         self,
