@@ -330,7 +330,9 @@ If you use this package, please cite it (see CITATION.cff):
 
 > Morão, H. (2026). *riksbank-client* (version 0.2.0). https://github.com/hmorao95/riksbank-client
 
-Please also credit the underlying data source: "Source: Sveriges Riksbank".
+Please also credit the underlying data source, with the date you retrieved
+the data: for example "Source: Sveriges Riksbank, SEKEURPMI, retrieved
+2026-12-19".
 
 ## Data and terms
 
@@ -341,6 +343,11 @@ Sveriges Riksbank. Its
 freely adapted and used without any particular permission or agreement; when
 you publish the statistics you must state Sveriges Riksbank as the source
 ("Source: Sveriges Riksbank"), but not for figures you have processed yourself.
+The Riksbank's
+[open-data page](https://www.riksbank.se/en-gb/about-the-riksbank/about-the-website/open-data--information-available-for-re-use/)
+(updated 20 January 2026, read 19 December 2026) asks you to give the date
+as well as the source, for example "Source: Sveriges Riksbank, SEKEURPMI,
+retrieved 2026-12-19".
 The API may not be used to spread malware. The exchange rates are indicative,
 published for information, and should not be used for transactions; the
 Riksbank disclaims liability for errors, later changes in values and

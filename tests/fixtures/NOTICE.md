@@ -21,12 +21,15 @@ Only series the catalogue names as produced by Sveriges Riksbank are kept
 Statistics Sweden, whose statistics are free to reuse). No data of the
 third-party SWEA series (Refinitiv, Nasdaq, ...) is included.
 
-Source: Sveriges Riksbank. The Riksbank's
+Source: Sveriges Riksbank, SWEA and monetary-policy forecast APIs, retrieved
+2026-12-11. The Riksbank's
 [API FAQ](https://www.riksbank.se/en-gb/statistics/interest-rates-and-exchange-rates/retrieving-interest-rates-and-exchange-rates-via-api/faq--the-api-for-interest-rates-and-exchange-rates/)
 (read 11 December 2026) says the data may be freely adapted and used without
 any particular permission or agreement, and that Sveriges Riksbank must be
-stated as the source. The exchange rates are indicative and not for
-transactional use.
+stated as the source; its
+[open-data page](https://www.riksbank.se/en-gb/about-the-riksbank/about-the-website/open-data--information-available-for-re-use/)
+(updated 20 January 2026) asks for the date as well. The exchange rates are
+indicative and not for transactional use.
 
 ## Made-up answers (synthetic)
 
