@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The README's credit example and the fixtures' NOTICE.md now give the
+  retrieval date with the source, as the Riksbank's open-data page asks
+  ("Source: Sveriges Riksbank, SEKEURPMI, retrieved 2026-12-19").
+
 ## [0.2.0] - 2026-12-18
 
 ### Changed
