@@ -167,7 +167,10 @@ currencies against the krona, market rates, ...). The SWESTR identifiers are in
 later runs fetch, per series, the observations from `lookback_days` (30 by
 default) before the last stored date, append new dates and overwrite changed
 values. Older history is kept as stored; series not yet in the file are added
-in full; if nothing changed, the file is not touched.
+in full; if nothing changed, the file is not touched. The update is wrapkit's
+`update_frame`, so the same data gives the same bytes on every run. A stored
+file with other columns than the tidy shape raises
+`wrapkit.incremental.SchemaChangeError` instead of losing them.
 
 ```python
 client = RiksbankClient()
