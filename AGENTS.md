@@ -42,7 +42,7 @@ Layout:
 - `examples/`: runnable examples (they call the live APIs).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-from PyPI (`wrapkit>=0.10,<0.11` in `pyproject.toml`): the client base class
+from PyPI (`wrapkit>=0.11,<0.12` in `pyproject.toml`): the client base class
 (`wrapkit.client.BaseClient`), the package logger, CLI
 logging and key redaction (`RedactFilter`), the CLI runner (`wrapkit.cli.run`)
 and `as_text`, the disk cache, retries and the throttle (`RateLimit`, with its
