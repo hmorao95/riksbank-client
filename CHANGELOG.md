@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `get_forecasts(policy_round=...)`, and `riksbank forecasts --policy-round`,
+  failed with `AttributeError: 'str' object has no attribute 'get'`: for one
+  round the API sends that round alone instead of a list. The round's rows are
+  now returned.
+- `new_observations` failed with `RiksbankHTTPError` [400] "From date must be
+  less than To date." when a series' value for today was already stored, and
+  one such series failed the whole call. It now returns no rows for that
+  series. `get_observations` and `get_aggregates` with a `start` after today
+  and no `end` return an empty frame in the same way. "Today" is the day in
+  Sweden, whatever the computer's time zone.
+
 ### Changed
 
 - `update_csv` runs on wrapkit's shared update, `wrapkit.incremental.update_frame`,

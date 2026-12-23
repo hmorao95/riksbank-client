@@ -215,7 +215,11 @@ means today.
   childGroups: [...]}`, nested (root 1 → 11 Exchange rates → 130 Currencies
   against Swedish kronor, ...). Descriptions can hold `\r\n`.
 - `Observations/{id}/{from}[/{to}]`: a list of `{date, value}`, oldest first,
-  banking days only. `Observations/Latest/{id}`: one `{date, value}`.
+  banking days only. An open range (no `{to}`) that starts after today answers
+  HTTP 400 "From date must be less than To date." and one that starts today
+  with no value yet HTTP 204 (live, 2026-12-23); the client asks nothing for a
+  range that starts after today in Stockholm.
+  `Observations/Latest/{id}`: one `{date, value}`.
   `Observations/Latest/ByGroup/{groupId}`: a list of `{date, value,
   seriesId}` (53 rows for group 130, closed currencies included with their
   last date). Identifiers are case-insensitive (the FAQ writes
@@ -259,7 +263,8 @@ policy_round_end_dtm}, observations: [{dt, value}]}]}]}`. The answer is a
 static blob (headers `x-ms-access-tier`, **no Content-Type**); for
 `SEQGDPNAASA` it was 986 kB, 60 vintages from 2015:1 to 2026:3, outcomes
 and forecasts in one list per vintage (dates after the cut-off are
-forecasts). Without `series` every series comes back: large.
+forecasts). With `policy_round_name`, `vintages` is that one round's object,
+not a list (live, 2026-12-23). Without `series` every series comes back: large.
 
 ## Tests
 

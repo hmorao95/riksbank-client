@@ -2,6 +2,8 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import datetime as dt  # For the service's current day
+
 import pandas as pd  # For reading the written files
 import pytest  # For approx and raises
 import responses  # For mocking the Riksbank APIs
@@ -136,6 +138,26 @@ def test_new_observations(client):
         "2026-12-11",
     ]
     assert client.new_observations(None, EUR).shape[0] == 13
+
+
+@responses.activate
+def test_new_observations_when_today_is_stored(client, monkeypatch):
+    """This function checks that nothing is asked, and nothing returned, once today's value is stored."""
+    add_catalogue()
+    _obs_route("1993-01-04")
+    have = client.get_observations(EUR)
+    calls = len(responses.calls)
+
+    monkeypatch.setattr("riksbank.client._today", lambda: dt.date(2026, 12, 11))
+    fresh = client.new_observations(have)
+    assert fresh.empty
+    assert fresh.columns.tolist() == have.columns.tolist()
+    assert len(responses.calls) == calls
+
+    # On a later day the new value is asked for.
+    monkeypatch.setattr("riksbank.client._today", lambda: dt.date(2026, 12, 14))
+    _obs_route("2026-12-12", [{"date": "2026-12-14", "value": 11.0}])
+    assert len(client.new_observations(have)) == 1
 
 
 def test_existing_must_be_tidy(client):
