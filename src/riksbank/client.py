@@ -32,6 +32,7 @@ from urllib.parse import (
     urlencode,  # For encoding the logged query
     urlsplit,  # For the host the throttle is keyed on
 )
+from zoneinfo import ZoneInfo  # For the Riksbank's own day
 
 import pandas as pd  # For building and typing DataFrames
 import requests  # For the session and response status codes
@@ -75,6 +76,8 @@ DEFAULT_TIMEOUT = 60.0
 # Cached answers stay fresh for six hours: rates are published once a
 # business day (exchange rates at 16:15 Swedish time).
 DEFAULT_CACHE_TTL = 6 * 3600.0
+# The service's "today" is the day in Sweden, not the user's.
+_TIME_ZONE = ZoneInfo("Europe/Stockholm")
 # update_csv re-checks this many days before each series' last stored date.
 DEFAULT_LOOKBACK_DAYS = 30
 
@@ -789,7 +792,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             Its tidy rows (an empty tidy frame when the range has none).
         """
         first = _later(low, info.first_date)
-        if first is None or (high is not None and first > high):
+        # The service answers HTTP 400 when an open range starts after today,
+        # as it does when today's value is already stored.
+        if first is None or first > (high or _today()):
             return empty_tidy(TIDY_DIMS)
         path = f"Observations/{_segment(info.series_id)}/{first.isoformat()}"
         if high is not None:
@@ -929,7 +934,7 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         first = _later(_first_day(start), info.first_date)
         high = _last_day(end)
         columns = ["series_code", *_AGGREGATE_COLUMNS.values()]
-        if first is None or (high is not None and first > high):
+        if first is None or first > (high or _today()):
             return pd.DataFrame(columns=columns)
         path = (
             f"ObservationAggregates/{_segment(info.series_id)}/{code}/"
@@ -1448,6 +1453,19 @@ def _segment(value: str) -> str:
     return quote(value, safe="")
 
 
+def _today(now: dt.datetime | None = None) -> dt.date:
+    """
+    This function returns the current day in Sweden, the service's "today".
+
+    Args:
+        now: An aware moment to convert instead of the current one.
+
+    Returns:
+        The calendar date in Stockholm at that moment.
+    """
+    return (now or dt.datetime.now(dt.UTC)).astimezone(_TIME_ZONE).date()
+
+
 def _first_day(label: str | None) -> dt.date | None:
     """
     This function returns the first day of a date or period label.
@@ -1710,7 +1728,11 @@ def _forecast_rows(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for series in data:
         meta = series.get("metadata") or {}
-        for vintage in series.get("vintages") or []:
+        vintages = series.get("vintages") or []
+        if isinstance(vintages, dict):
+            # With policy_round_name the service sends that one vintage alone.
+            vintages = [vintages]
+        for vintage in vintages:
             info = vintage.get("metadata") or {}
             cutoff = info.get("forecast_cutoff_date")
             rows.extend(

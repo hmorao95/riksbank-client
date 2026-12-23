@@ -93,6 +93,22 @@ def add_route(
     )
 
 
+def one_round_forecasts() -> dict[str, Any]:
+    """
+    This function returns the GDP forecasts as the service sends them for one policy round.
+
+    With ``policy_round_name`` in the query, ``vintages`` is that round's
+    object itself, not a list of rounds.
+
+    Returns:
+        The decoded JSON, holding round 2026:3.
+    """
+    payload: dict[str, Any] = load("forecasts_gdp")
+    series = payload["data"][0]
+    series["vintages"] = series["vintages"][0]
+    return payload
+
+
 def add_catalogue() -> None:
     """This function registers the SWEA catalogue (``Series?language=en``)."""
     add_route(f"{SWEA}/Series", "series_en", params={"language": "en"})

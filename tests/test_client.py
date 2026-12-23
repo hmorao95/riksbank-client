@@ -2,6 +2,8 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import datetime as dt  # For moments around midnight
+
 import pandas as pd  # For expected timestamps and missing values
 import pytest  # For approx and raises
 import responses  # For mocking the Riksbank APIs
@@ -19,6 +21,7 @@ from riksbank.client import (
     _last_day,  # For the period end helper
     _normalise_ids,  # For the identifier normaliser
     _segment,  # For the path segment encoder
+    _today,  # For the service's current day
 )
 from tests.conftest import (
     EUR,  # For the EUR series code
@@ -30,6 +33,7 @@ from tests.conftest import (
     add_catalogue,  # For registering the catalogue answer
     add_route,  # For registering mocked answers
     load,  # For loading fixture payloads
+    one_round_forecasts,  # For the answer to a single policy round
 )
 
 # -- construction -----------------------------------------------------------
@@ -552,6 +556,30 @@ def test_aggregates_open_end_and_empty(client):
     assert client.get_aggregates(EUR, "Y", start="2026", end="2025").empty
 
 
+@responses.activate
+def test_open_range_from_tomorrow_sends_nothing(client, monkeypatch):
+    """This function checks that a range that has not begun is empty, without the request the service refuses."""
+    monkeypatch.setattr("riksbank.client._today", lambda: dt.date(2026, 12, 11))
+    add_catalogue()
+    assert client.get_observations(EUR, start="2026-12-12").empty
+    assert client.get_aggregates(EUR, "M", start="2026-12-12").empty
+    assert len(responses.calls) == 1  # the catalogue
+
+
+@pytest.mark.parametrize(
+    ("now", "day"),
+    [
+        ("2026-12-22T22:59:00+00:00", dt.date(2026, 12, 22)),
+        ("2026-12-22T23:00:00+00:00", dt.date(2026, 12, 23)),
+        ("2026-06-22T22:00:00+00:00", dt.date(2026, 6, 23)),
+        ("2026-12-23T07:30:00+09:00", dt.date(2026, 12, 22)),
+    ],
+)
+def test_today_is_the_day_in_sweden(now, day):
+    """This function checks that the current day follows Stockholm, in winter and summer time."""
+    assert _today(dt.datetime.fromisoformat(now)) == day
+
+
 def test_aggregates_reject_unknown_code(client):
     """This function checks that only W, M, Q and Y exist."""
     with pytest.raises(ValueError, match="aggregation must be one of"):
@@ -674,15 +702,29 @@ def test_forecasts(client):
     add_route(
         f"{MPD}/forecasts",
         "forecasts_gdp",
-        params={"series": "SEQGDPNAASA", "policy_round_name": "2026:3"},
+        params={"series": "SEQGDPNAASA"},
         content_type="",
     )
-    frame = client.get_forecasts("seqgdpnaasa", policy_round="2026:3")
+    frame = client.get_forecasts("seqgdpnaasa")
     assert frame["policy_round"].tolist() == ["2026:2"] * 4 + ["2026:3"] * 4
     latest = frame[frame["policy_round"] == "2026:3"]
     assert latest["is_forecast"].tolist() == [False, False, True, True]
     assert latest["unit"].iloc[0] == "Million, SEK, constant prices"
     assert str(frame["forecast_cutoff_date"].dtype) == "datetime64[ns]"
+
+
+@responses.activate
+def test_forecasts_of_one_round(client):
+    """This function checks that one round, sent as a single object instead of a list, gives its rows."""
+    add_route(
+        f"{MPD}/forecasts",
+        one_round_forecasts(),
+        params={"series": "SEQGDPNAASA", "policy_round_name": "2026:3"},
+        content_type="",
+    )
+    frame = client.get_forecasts("SEQGDPNAASA", policy_round="2026:3")
+    assert frame["policy_round"].tolist() == ["2026:3"] * 4
+    assert frame["is_forecast"].tolist() == [False, False, True, True]
 
 
 @responses.activate

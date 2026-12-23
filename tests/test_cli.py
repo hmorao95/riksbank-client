@@ -24,6 +24,7 @@ from tests.conftest import (
     add_catalogue,  # For registering the catalogue answer
     add_route,  # For registering mocked answers
     load,  # For loading fixture payloads
+    one_round_forecasts,  # For the answer to a single policy round
 )
 
 
@@ -132,11 +133,11 @@ def test_forecast_commands():
     """This function checks that ``policy-rounds``, ``forecast-series`` and ``forecasts`` work."""
     add_route(f"{MPD}/forecasts/policy_rounds", "policy_rounds")
     add_route(f"{MPD}/forecasts/series_ids", "forecast_series_ids")
-    add_route(f"{MPD}/forecasts", "forecasts_gdp")
+    add_route(f"{MPD}/forecasts", one_round_forecasts())
     assert main(["policy-rounds"]) == ["2026:3", "2026:2", "2026:1"]
     assert len(_frame(main(["forecast-series"]))) == 2
     out = main(["forecasts", "SEQGDPNAASA", "--policy-round", "2026:3"])
-    assert len(_frame(out)) == 8
+    assert len(_frame(out)) == 4
 
 
 @responses.activate
