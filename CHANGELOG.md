@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Fixed
 
 - `get_forecasts(policy_round=...)`, and `riksbank forecasts --policy-round`,
@@ -131,6 +133,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Network-free test suite, one opt-in live smoke test, Sphinx docs, CI, docs
   and release-triggered publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/riksbank-client/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hmorao95/riksbank-client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hmorao95/riksbank-client/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/riksbank-client/compare/33ed59bf47bd...v0.2.0
 [0.1.0]: https://github.com/hmorao95/riksbank-client/tree/33ed59bf47bd
