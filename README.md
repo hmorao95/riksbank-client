@@ -335,7 +335,7 @@ In a clone, `uv sync` uses Python 3.12, set in `.python-version`.
 
 If you use this package, please cite it (see CITATION.cff):
 
-> Morão, H. (2026). *riksbank-client* (version 0.2.0). https://github.com/hmorao95/riksbank-client
+> Morão, H. (2026). *riksbank-client* (version 0.3.0). https://github.com/hmorao95/riksbank-client
 
 Please also credit the underlying data source, with the date you retrieved
 the data: for example "Source: Sveriges Riksbank, SEKEURPMI, retrieved
