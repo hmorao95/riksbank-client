@@ -129,6 +129,14 @@ def test_swestr_commands():
 
 
 @responses.activate
+def test_swestr_test_values_by_default():
+    """This function checks that ``swestr PRESWESTR`` prints the 2021 test values without ``--start``."""
+    row = {"rate": -0.1, "date": "2021-08-31", "publicationTime": "2021-09-01T09:00Z"}
+    add_route(f"{SWESTR}/PRESWESTR", [row], params={"fromDate": "2021-01-01"})
+    assert _frame(main(["swestr", "PRESWESTR"]))["date"].tolist() == ["2021-08-31"]
+
+
+@responses.activate
 def test_forecast_commands():
     """This function checks that ``policy-rounds``, ``forecast-series`` and ``forecasts`` work."""
     add_route(f"{MPD}/forecasts/policy_rounds", "policy_rounds")

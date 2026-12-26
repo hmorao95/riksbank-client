@@ -253,7 +253,7 @@ means today.
 `all/{id}` (every publication), `latest/{id}`, `avg/{id}` and
 `avg/latest/{id}` for `SWESTRAVG1W|1M|2M|3M|6M`, `index/{id}` and
 `index/latest/{id}` for `SWESTRINDEX`; `PRESWESTR` holds the 2021 test
-values. Rates are `{rate, date, pctl12_5, pctl87_5, volume,
+values, the last one of 2021-08-31 (live, 2026-12-25). Rates are `{rate, date, pctl12_5, pctl87_5, volume,
 alternativeCalculation, alternativeCalculationReason, publicationTime,
 republication, numberOfTransactions, numberOfAgents}`; averages `{rate, date,
 startDate, publicationTime, republication}`; the index `{value, date,

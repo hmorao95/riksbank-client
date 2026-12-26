@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   They raise `ValueError` for more than one. *Stored files:* the result names
   its series, so a file that lacks one you asked for shows it; fetch the
   missing series with a call of its own.
+- `get_swestr("PRESWESTR")` and `riksbank swestr PRESWESTR` were always empty
+  without a `start`: the default, 1 September 2021, is the day after the last
+  test value. They now start on 1 January 2021. The other rates still start on
+  1 September 2021. *Stored files:* a file with the header only; fetch it
+  again.
 
 ## [0.3.0] - 2026-12-24
 

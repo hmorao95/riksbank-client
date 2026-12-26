@@ -349,7 +349,7 @@ class RiksbankCLI:
     def swestr(
         self,
         rate_id: str = "SWESTR",
-        start: str = "2021-09-01",
+        start: str | None = None,
         end: str | None = None,
         all_publications: bool = False,
     ) -> str:
@@ -357,9 +357,9 @@ class RiksbankCLI:
         This method fetches SWESTR, a compounded average or the index as CSV.
 
         Args:
-            rate_id: ``SWESTR``, ``SWESTRAVG1W`` ... ``SWESTRAVG6M`` or
-                ``SWESTRINDEX``.
-            start: First date or period.
+            rate_id: ``SWESTR``, ``SWESTRAVG1W`` ... ``SWESTRAVG6M``,
+                ``SWESTRINDEX`` or ``PRESWESTR`` (the 2021 test values).
+            start: First date or period (default: all the rate's values).
             end: Last date or period.
             all_publications: Every publication of a day, not only the final.
 
@@ -369,7 +369,7 @@ class RiksbankCLI:
         with self._client() as client:
             frame = client.get_swestr(
                 str(rate_id),
-                start=str(as_text(start)),
+                start=as_text(start),
                 end=as_text(end),
                 all_publications=all_publications,
             )

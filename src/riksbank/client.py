@@ -112,6 +112,11 @@ SWESTR_IDS = (
     "PRESWESTR",
 )
 
+# Where get_swestr starts when no start is given: the first official SWESTR,
+# or the year of the test values, whose last one is of 2021-08-31.
+_SWESTR_START = "2021-09-01"
+_PRESWESTR_START = "2021-01-01"
+
 # The FAQ that states the limits (the English page; read 2026-12-11).
 _LIMITS_PAGE = (
     "https://www.riksbank.se/en-gb/statistics/interest-rates-and-exchange-rates/"
@@ -1045,7 +1050,7 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         self,
         rate_id: str = "SWESTR",
         *,
-        start: str = "2021-09-01",
+        start: str | None = None,
         end: str | None = None,
         all_publications: bool = False,
     ) -> pd.DataFrame:
@@ -1057,8 +1062,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
                 (``SWESTRAVG1W``, ``SWESTRAVG1M``, ``SWESTRAVG2M``,
                 ``SWESTRAVG3M``, ``SWESTRAVG6M``), the index
                 (``SWESTRINDEX``), or ``PRESWESTR`` (the 2021 test values).
-            start: First date or period (default ``2021-09-01``, the first
-                official SWESTR).
+            start: First date or period. By default ``2021-09-01``, the first
+                official SWESTR, or ``2021-01-01`` for ``PRESWESTR``, whose
+                last value is of 31 August 2021.
             end: Last date or period; the latest publication when ``None``.
             all_publications: For a rate (not an average or the index),
                 return every publication of a day, republications included,
@@ -1080,6 +1086,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         name = _one_id(rate_id)
         kind = _swestr_kind(name)
         prefix = f"{kind}/" if kind else ("all/" if all_publications else "")
+        if start is None:
+            start = _PRESWESTR_START if name == "PRESWESTR" else _SWESTR_START
         params = [("fromDate", _iso(_first_day(start)))]
         high = _last_day(end)
         if high is not None:

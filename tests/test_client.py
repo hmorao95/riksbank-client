@@ -811,6 +811,16 @@ def test_swestr_range(client):
 
 
 @responses.activate
+def test_swestr_default_start(client):
+    """This function checks that without a start, the test values are asked from 2021, the others from the first official rate."""
+    for path in ("PRESWESTR", "SWESTR", "avg/SWESTRAVG1M", "index/SWESTRINDEX"):
+        add_route(f"{SWESTR}/{path}", None, status=404)
+        client.get_swestr(path.rsplit("/", maxsplit=1)[-1])
+    starts = [str(c.request.url).rsplit("=", 1)[1] for c in responses.calls]
+    assert starts == ["2021-01-01", "2021-09-01", "2021-09-01", "2021-09-01"]
+
+
+@responses.activate
 def test_swestr_all_publications(client):
     """This function checks that all_publications asks the all/ endpoint."""
     add_route(f"{SWESTR}/all/SWESTR", "swestr_range", params={"fromDate": "2026-12-01"})
