@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `update_csv` left a file with two names for one series, and often out of
+  date order, once the Riksbank had renamed the series or the file was updated
+  with another `lang`: only the rows of the look-back window took the new
+  name, and rows were sorted by name before date. A last value, a lag or a
+  growth rate taken in file order was then wrong, although no value was. Rows
+  are now recognised by `series_code` and `date` alone and sorted by them, and
+  every stored row of an updated series takes its current name (a warning in
+  the log names the series). Rows that only changed name are no longer
+  returned, or counted by `riksbank update-csv`, as added or changed.
+  *Stored files:* a file is affected if a `series_code` in it has more than
+  one `description`. Nothing needs to be fetched again: the next `update_csv`
+  of that series gives it one name and restores the date order. Results
+  computed from such a file in file order should be computed again.
+
 ## [0.3.0] - 2026-12-24
 
 ### Fixed

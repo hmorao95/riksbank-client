@@ -47,6 +47,7 @@ from wrapkit.frames import (
 from wrapkit.http import RateLimit, RetryPolicy  # For request limits and retries
 from wrapkit.incremental import (
     read_existing,  # For reading a prior extract
+    select_new,  # For telling changed values from a new name
     update_frame,  # For updating a CSV
 )
 from wrapkit.io import write_frame  # For the CSV, Excel and Parquet writers
@@ -134,6 +135,9 @@ RETRY_POLICY = RetryPolicy()
 
 #: The dimension columns of the tidy shape, between ``date`` and ``value``.
 TIDY_DIMS = ("series_code", "description")
+# What identifies a stored row, and the order of the rows in a file. The
+# description is a label: it changes when the Riksbank renames a series.
+_KEY = ("series_code", "date")
 
 # The package logger. As a library it only emits records; its NullHandler keeps
 # them silent until an application (or the CLI) attaches a handler.
@@ -1180,7 +1184,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         For each series the latest stored ``date`` is the cutoff and only
         strictly later rows are returned; series absent from ``existing`` come
         in full. Unlike :meth:`update_csv`, revised older values are not
-        looked for.
+        looked for. The rows carry the current description of their series,
+        which can differ from the stored one after a rename.
 
         Args:
             existing: A tidy DataFrame, a CSV written by this library, or
@@ -1208,9 +1213,15 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         runs fetch, for each series, the observations from ``lookback_days``
         before its last stored date onwards and compare them with what the
         file holds. Rows are upserted on series and date: new dates are
-        appended and changed values overwrite the stored ones; older history
-        is kept as stored. Series not yet in the file are added in full. The
-        file is left untouched when nothing is new or changed. The update is
+        appended and changed values overwrite the stored ones; older values
+        are kept as stored. Series not yet in the file are added in full. The
+        file is left untouched when nothing is new or changed.
+
+        A series has one description in the file, the current one: when the
+        Riksbank has renamed it, or the client's ``lang`` differs from the
+        one the file was written in, every stored row of an updated series
+        takes the new description, and a warning in the log names the series.
+        Series that are not updated keep theirs. The update is
         wrapkit's ``update_frame``: the file has the same bytes on every run,
         and a stored file with other columns than the tidy shape raises
         ``wrapkit.incremental.SchemaChangeError``.
@@ -1224,7 +1235,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
                 stored date).
 
         Returns:
-            The rows newly added or changed (empty when the file was current).
+            The rows newly added or whose value changed (empty when the file
+            was current). Rows that only took a new description are not
+            among them.
 
         Raises:
             ValueError: If ``lookback_days`` is negative.
@@ -1240,14 +1253,20 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             # Nothing fetched: the stored file is left as it is.
             _log.info("%s is already up to date", csv_path)
             return fresh
+        names = dict(zip(fresh["series_code"], fresh["description"], strict=True))
+        renamed = _renamed_rows(existing_df, names)
+        for code in renamed["series_code"].unique():
+            _log.warning("%s is now called %r in %s", code, names[code], csv_path)
         result = update_frame(
             csv_path,
-            fresh,
-            ["series_code", "date"],
-            [*TIDY_DIMS, "date"],
+            # On a date in both, update_frame keeps the last row: the fetched one.
+            _concat_tidy([renamed, fresh]),
+            _KEY,
             value_cols=["value", "unit", "description"],
             number_cols=["value"],
         )
+        # A new name alone is not a change of the data.
+        changes = select_new(result.changes, existing_df, list(_KEY), ["value", "unit"])
         if result.created:
             _log.info("Created %s with %d rows", csv_path, result.rows)
         elif not result.written:
@@ -1255,11 +1274,11 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         else:
             _log.info(
                 "Added or revised %d observations in %s (%d rows total)",
-                len(result.changes),
+                len(changes),
                 csv_path,
                 result.rows,
             )
-        return result.changes
+        return changes
 
     def _fetch_after(
         self,
@@ -1636,6 +1655,23 @@ def _concat_tidy(frames: list[pd.DataFrame]) -> pd.DataFrame:
     if not parts:
         return empty_tidy(TIDY_DIMS)
     return tidy_frame(pd.concat(parts, ignore_index=True), TIDY_DIMS)
+
+
+def _renamed_rows(stored: pd.DataFrame, names: dict[str, str]) -> pd.DataFrame:
+    """
+    This function returns the stored rows whose series has another name now, under that name.
+
+    Args:
+        stored: The stored rows, in the tidy shape.
+        names: The current description of each updated series.
+
+    Returns:
+        A copy of those rows with the current description (often none).
+    """
+    current = stored["series_code"].map(names).astype("string")
+    # A blank description comes back from a CSV as a missing one.
+    other = current.notna() & (stored["description"].fillna("") != current)
+    return stored[other].assign(description=current[other])
 
 
 def _to_wide(frame: pd.DataFrame) -> pd.DataFrame:

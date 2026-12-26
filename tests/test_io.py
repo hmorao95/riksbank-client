@@ -3,19 +3,28 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import datetime as dt  # For the service's current day
+import json  # For encoding a mocked answer
+import re  # For matching every SWEA address
+from typing import TYPE_CHECKING  # For the request type hint
 
 import pandas as pd  # For reading the written files
-import pytest  # For approx and raises
+import pytest  # For approx, parametrize and raises
 import responses  # For mocking the Riksbank APIs
 from wrapkit.incremental import SchemaChangeError  # For the refused column change
 
+from riksbank import RiksbankClient  # For a client per run
 from tests.conftest import (
     EUR,  # For the EUR code
+    POLICY,  # For the policy rate, which was renamed
     SWEA,  # For the SWEA root
+    USD,  # For the USD code
     add_catalogue,  # For the catalogue answer
     add_route,  # For mocked answers
     load,  # For fixture payloads
 )
+
+if TYPE_CHECKING:
+    import requests  # For the mocked request's type
 
 
 def _obs_route(start: str, rows: list[dict[str, object]] | None = None) -> None:
@@ -173,3 +182,90 @@ def test_empty_existing_file(client, tmp_path):
     empty.write_text("")
     with pytest.raises(ValueError, match="Provide series"):
         client.new_observations(empty)
+
+
+# -- a series that is renamed --------------------------------------------------
+
+
+def _policy_rate(name: str, last: str) -> None:
+    """This function serves the policy rate under ``name``, with a value for each weekday up to ``last``."""
+    info = load("series_en")[0] | {
+        "midDescription": name,
+        "shortDescription": name,
+        "observationMinDate": "2022-03-01",
+    }
+    days = pd.bdate_range("2022-03-01", last)
+    rows = [{"date": str(d.date()), "value": i / 100} for i, d in enumerate(days)]
+
+    def answer(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
+        """This function answers with the catalogue or the values from the day asked for."""
+        url = str(request.url)
+        start = url.rsplit("/", 1)[1]
+        body = (
+            [info] if "/Series" in url else [r for r in rows if str(r["date"]) >= start]
+        )
+        return 200, {"Content-Type": "application/json"}, json.dumps(body)
+
+    responses.reset()
+    responses.add_callback(responses.GET, re.compile(f"{SWEA}/.*"), callback=answer)
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("before", "after"), [("Repo rate", "Policy rate"), ("Policy rate", "Styrränta")]
+)
+def test_update_csv_after_a_rename(tmp_path, caplog, before, after):
+    """This function checks that a renamed series keeps one name and its date order; only values count as changes."""
+    path = tmp_path / "rates.csv"
+    _policy_rate(before, "2022-06-07")
+    RiksbankClient().update_csv(path, POLICY)
+    _policy_rate(after, "2022-07-15")
+    changed = RiksbankClient().update_csv(path)
+
+    assert changed["date"].min() == pd.Timestamp("2022-06-08")
+    assert len(changed) == 28
+    assert changed["description"].unique().tolist() == [after]
+    stored = pd.read_csv(path)
+    assert len(stored) == 99
+    assert stored["date"].is_monotonic_increasing
+    assert stored["value"].tolist() == [i / 100 for i in range(99)]
+    assert stored["description"].unique().tolist() == [after]
+    assert f"{POLICY} is now called {after!r}" in caplog.text
+
+    written = path.read_bytes()
+    assert RiksbankClient().update_csv(path).empty
+    assert path.read_bytes() == written
+
+
+@responses.activate
+def test_update_csv_repairs_a_file_with_two_names(tmp_path):
+    """This function checks that a file left with two names for a series, out of date order, is put right."""
+    path = tmp_path / "rates.csv"
+    _policy_rate("Policy rate", "2022-07-15")
+    RiksbankClient().update_csv(path, POLICY)
+    good = path.read_bytes()
+
+    # As earlier versions left it: the newest rows, under the new name, first.
+    stored = pd.read_csv(path)
+    stored.loc[:70, "description"] = "Repo rate"
+    stored.sort_values(["description", "date"]).to_csv(path, index=False)
+    assert RiksbankClient().update_csv(path).empty
+    assert path.read_bytes() == good
+
+
+@responses.activate
+def test_update_csv_renames_only_the_series_it_updates(client, tmp_path):
+    """This function checks that a series left out of an update keeps its rows and its name."""
+    add_catalogue()
+    _obs_route("1993-01-04")
+    add_route(f"{SWEA}/Observations/{USD}/1993-01-04", "obs_sekeurpmi")
+    path = tmp_path / "rates.csv"
+    client.update_csv(path, [EUR, USD])
+    stored = pd.read_csv(path).assign(description="old name")
+    stored.to_csv(path, index=False)
+
+    _obs_route("2026-11-11")
+    assert client.update_csv(path, EUR).empty
+    names = pd.read_csv(path).groupby("series_code")["description"].unique()
+    assert names[EUR].tolist() == ["EUR Euroland, euro"]
+    assert names[USD].tolist() == ["old name"]

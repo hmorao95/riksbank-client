@@ -105,6 +105,14 @@ in full; if nothing changed, the file is not touched. The update is wrapkit's
 file with other columns than the tidy shape raises
 `wrapkit.incremental.SchemaChangeError` instead of losing them.
 
+A row is known by its `series_code` and `date`; `description` is a label that
+the Riksbank changes now and then (the policy rate was called the repo rate
+until June 2022). When a series has another name than in the file, or the file
+was written with another `lang`, the update gives the current name to every
+stored row of the series it updates and logs a warning that names the series.
+Rows that only changed name are not among the rows it returns. Series left out
+of the update keep their stored name.
+
 ```python
 client = RiksbankClient()
 client.update_csv("rates.csv", ["SEKEURPMI", "SECBREPOEFF"])  # first run
@@ -112,7 +120,8 @@ changed = client.update_csv("rates.csv")  # later: the rows added or changed
 ```
 
 `new_observations(existing)` returns only the rows newer than each series' last
-date in `existing` (a tidy DataFrame or a CSV written by this library).
+date in `existing` (a tidy DataFrame or a CSV written by this library), under
+the series' current names.
 
 ## Cache
 
