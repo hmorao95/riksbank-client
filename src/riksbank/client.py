@@ -764,7 +764,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
                 observation when ``None``.
             end: Last date or period, which covers all of it (``"2024"``
                 keeps all of 2024); the latest observation when ``None``.
-            wide: When ``True``, pivot to ``date`` plus one column per series.
+            wide: When ``True``, pivot to ``date`` plus one column per
+                requested series, in alphabetical order; a series without
+                values in the range has an empty column.
             as_polars: When ``True``, return a :class:`polars.DataFrame`
                 (requires the ``polars`` extra).
 
@@ -781,11 +783,12 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         """  # ruff: ignore[extraneous-docstring-exception] - raised by _infos and the bound helpers
         wanted = _normalise_ids(series_ids)
         low, high = _first_day(start), _last_day(end)
-        frames = [self._observations(info, low, high) for info in self._infos(wanted)]
+        infos = self._infos(wanted)
+        frames = [self._observations(info, low, high) for info in infos]
         frame = _concat_tidy(frames)
         _log.info("Fetched %d observations for %d series", len(frame), len(wanted))
         if wide:
-            frame = _to_wide(frame)
+            frame = _to_wide(frame, [info.series_id for info in infos])
         return _to_polars(frame, _DIST) if as_polars else frame
 
     def _observations(
@@ -1801,18 +1804,20 @@ def _renamed_rows(stored: pd.DataFrame, names: dict[str, str]) -> pd.DataFrame:
     return stored[other].assign(description=current[other])
 
 
-def _to_wide(frame: pd.DataFrame) -> pd.DataFrame:
+def _to_wide(frame: pd.DataFrame, codes: list[str]) -> pd.DataFrame:
     """
     This function pivots a tidy frame to ``date`` plus one column per series code.
 
     Args:
         frame: A tidy frame.
+        codes: The series asked for: each has a column, with or without rows.
 
     Returns:
         The wide frame, sorted by date.
     """
     if frame.empty:
-        return pd.DataFrame({"date": pd.Series(dtype="datetime64[ns]")})
+        no_values = {c: pd.Series(dtype="float64") for c in sorted(codes)}
+        return pd.DataFrame({"date": pd.Series(dtype="datetime64[ns]"), **no_values})
     wide = frame.pivot_table(
         index="date",
         columns="series_code",
@@ -1820,7 +1825,8 @@ def _to_wide(frame: pd.DataFrame) -> pd.DataFrame:
         aggfunc="first",
         dropna=False,
     )
-    wide.columns = [str(c) for c in wide.columns]
+    wide = wide.reindex(columns=sorted(codes))
+    wide.columns = sorted(codes)  # plain text, without the axis name
     return wide.reset_index()
 
 

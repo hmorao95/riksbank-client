@@ -54,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   test value. They now start on 1 January 2021. The other rates still start on
   1 September 2021. *Stored files:* a file with the header only; fetch it
   again.
+- With `wide=True` (and `--wide`) a requested series without a value in the
+  range, such as a discontinued currency, had no column. It now has an empty
+  one, in tables and in written files, and also when no series has a value.
+  *Stored files:* a wide file lacks the column only if the series had no value
+  in the range, so no value is missing from it.
 
 ## [0.3.0] - 2026-12-24
 

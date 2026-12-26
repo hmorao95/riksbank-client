@@ -498,12 +498,28 @@ def test_observations_wide_and_polars(client):
 
 
 @responses.activate
+def test_wide_keeps_a_series_without_values(client):
+    """This function checks that each requested series has a column, empty when it has no value in the range."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-11-25", "obs_sekeurpmi")
+    add_route(f"{SWEA}/Observations/{USD}/2026-11-25", None, status=204)
+    wide = client.get_observations([USD, EUR], start="2026-11-25", wide=True)
+    assert wide.columns.tolist() == ["date", EUR, USD]
+    assert len(wide) == 13
+    assert wide[USD].isna().all()
+    assert wide.dtypes[USD] == "float64"
+    assert wide.columns.name is None
+
+
+@responses.activate
 def test_wide_of_nothing(client):
-    """This function checks that an empty result pivots to a frame with only a date column."""
+    """This function checks that an empty result pivots to no rows, with the date and the requested series as columns."""
     add_catalogue()
     add_route(f"{SWEA}/Observations/{EUR}/2026-12-12", None, status=204)
     wide = client.get_observations(EUR, start="2026-12-12", wide=True)
-    assert wide.columns.tolist() == ["date"]
+    assert wide.empty
+    assert wide.columns.tolist() == ["date", EUR]
+    assert wide.dtypes.astype(str).tolist() == ["datetime64[ns]", "float64"]
 
 
 def test_no_identifiers():

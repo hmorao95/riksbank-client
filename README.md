@@ -147,7 +147,8 @@ range without values.
 | `unit` | Always `<NA>`: the API states no units (see "Units" below) |
 
 Rows are sorted by `series_code`, then `date`. `wide=True` gives `date` plus
-one column per series. `as_polars=True` returns a `polars.DataFrame` (install
+one column per requested series, in alphabetical order; the column is empty
+when the series has no value in the range. `as_polars=True` returns a `polars.DataFrame` (install
 the `polars` extra: `pip install "riksbank-client[polars]"`).
 
 **Units.** The catalogue has no unit field. Interest rates are in percent.
