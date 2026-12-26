@@ -844,12 +844,15 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             path: Destination CSV path.
             series_ids: Series identifiers (see :meth:`get_observations`).
             start: First date or period (see :meth:`get_observations`).
-            end: Last date or period (see :meth:`get_observations`).
+            end: Last date or period (see :meth:`get_observations`). One
+                before ``start`` is an error here, so that a slip does not
+                replace a good file with an empty one.
             wide: Write one column per series.
 
         Returns:
             The number of rows written.
         """
+        _refuse_exchanged(start, end)
         frame = self.get_observations(series_ids, start=start, end=end, wide=wide)
         write_frame(frame, path, "csv")
         _log.info("Wrote %d rows to %s", len(frame), path)
@@ -871,12 +874,15 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             path: Destination ``.xlsx`` path.
             series_ids: Series identifiers (see :meth:`get_observations`).
             start: First date or period (see :meth:`get_observations`).
-            end: Last date or period (see :meth:`get_observations`).
+            end: Last date or period (see :meth:`get_observations`). One
+                before ``start`` is an error here, so that a slip does not
+                replace a good file with an empty one.
             wide: Write one column per series.
 
         Returns:
             The number of rows written.
         """
+        _refuse_exchanged(start, end)
         frame = self.get_observations(series_ids, start=start, end=end, wide=wide)
         write_frame(frame, path, "excel")
         _log.info("Wrote %d rows to %s", len(frame), path)
@@ -898,12 +904,15 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             path: Destination ``.parquet`` path.
             series_ids: Series identifiers (see :meth:`get_observations`).
             start: First date or period (see :meth:`get_observations`).
-            end: Last date or period (see :meth:`get_observations`).
+            end: Last date or period (see :meth:`get_observations`). One
+                before ``start`` is an error here, so that a slip does not
+                replace a good file with an empty one.
             wide: Write one column per series.
 
         Returns:
             The path that was written.
         """
+        _refuse_exchanged(start, end)
         frame = self.get_observations(series_ids, start=start, end=end, wide=wide)
         written = write_frame(frame, path, "parquet")
         _log.info("Wrote %d rows to %s", len(frame), written)
@@ -1626,6 +1635,26 @@ def _last_day(label: str | None) -> dt.date | None:
     if bound == period_start(text):
         return bound.date()
     return (bound - pd.Timedelta(days=1)).date()
+
+
+def _refuse_exchanged(start: str | None, end: str | None) -> None:
+    """
+    This function refuses to write a file for a range that ends before it starts.
+
+    Reading such a range gives an empty frame; writing it would replace an
+    existing file with a header.
+
+    Args:
+        start: First date or period, or ``None``.
+        end: Last date or period, which covers all of it, or ``None``.
+
+    Raises:
+        ValueError: If ``start`` lies after the last day of ``end``.
+    """
+    low, high = _first_day(start), _last_day(end)
+    if low is not None and high is not None and low > high:
+        msg = f"start ({start}) is after end ({end}); no file was written."
+        raise ValueError(msg)
 
 
 def _first_week(label: str | None, day: dt.date | None) -> dt.date | None:

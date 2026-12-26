@@ -184,6 +184,19 @@ def test_files_and_incremental(tmp_path):
 
 
 @responses.activate
+def test_exchanged_dates_leave_the_file_alone(tmp_path, capsys):
+    """This function checks that ``to-csv`` with a start after the end exits 1 and does not empty the file."""
+    add_catalogue()
+    path = tmp_path / "rates.csv"
+    path.write_text("kept\n")
+    with pytest.raises(SystemExit) as info:
+        main(["to-csv", str(path), EUR, "--start", "2026-12-11", "--end", "2026-12-01"])
+    assert info.value.code == 1
+    assert "start (2026-12-11) is after end (2026-12-01)" in capsys.readouterr().err
+    assert path.read_text() == "kept\n"
+
+
+@responses.activate
 def test_cache_dir_flag(tmp_path):
     """This function checks that ``--cache-dir`` stores answers; ``--no-cache`` wins over it."""
     add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")

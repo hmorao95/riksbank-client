@@ -47,6 +47,9 @@ What the options mean:
   `"2020-06"`, `"2020-06-15"`. A period covers all of it, so `end="2024"`
   keeps all of 2024. Without `start`, observations start at the series' first
   date; without `end`, they run to the latest.
+- With a `start` after the `end`, `get_observations` and `get_aggregates`
+  return an empty table; `to_csv`, `to_excel` and `to_parquet` raise
+  `ValueError`, so that a good file is not emptied.
 - Aggregates cover whole weeks, months, quarters or years: the service leaves
   out one that is still running or that `start` or `end` cuts. A week belongs
   to the year, quarter or month that holds its Thursday (ISO 8601), so

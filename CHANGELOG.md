@@ -63,6 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   series. It raises `SeriesNotFoundError`, as documented. With `policy_round`
   the service does not say whether the series or the round is unknown: the
   error stays a `RiksbankHTTPError` and its message names both.
+- `to_csv`, `to_excel` and `to_parquet`, and their commands, replaced an
+  existing file with a header when `start` was after `end`, such as two
+  exchanged dates. They raise `ValueError` and leave the file alone.
+  `get_observations` and `get_aggregates` still return an empty frame for such
+  a range. *Stored files:* a file with the header only; fetch it again.
 
 ## [0.3.0] - 2026-12-24
 

@@ -50,6 +50,40 @@ def test_exports(client, tmp_path):
 
 
 @responses.activate
+@pytest.mark.parametrize("method", ["to_csv", "to_excel", "to_parquet"])
+def test_exports_refuse_exchanged_dates(client, tmp_path, method):
+    """This function checks that a start after the end raises, unasked, and leaves an existing file as it was."""
+    add_catalogue()
+    _obs_route("2026-11-25")
+    path = tmp_path / f"a.{method.removeprefix('to_').replace('excel', 'xlsx')}"
+    write = getattr(client, method)
+    write(path, EUR, start="2026-11-25")
+    written, calls = path.read_bytes(), len(responses.calls)
+    for start, end in (("2026-12-11", "2026-11-25"), ("2026", "2025")):
+        with pytest.raises(ValueError, match=rf"start \({start}\) is after end"):
+            write(path, EUR, start=start, end=end)
+    assert path.read_bytes() == written
+    assert len(responses.calls) == calls
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("start", "end", "asked"),
+    [
+        ("2026-12-11", "2026-12-11", "2026-12-11/2026-12-11"),
+        ("2026-12", "2026", "2026-12-01/2026-12-31"),
+    ],
+)
+def test_exports_accept_an_end_that_covers_the_start(
+    client, tmp_path, start, end, asked
+):
+    """This function checks that one day, and a month within the year that ends the range, are no exchanged dates."""
+    add_catalogue()
+    _obs_route(asked)
+    assert client.to_csv(tmp_path / "a.csv", EUR, start=start, end=end) == 13
+
+
+@responses.activate
 def test_update_csv_first_run_then_up_to_date(client, tmp_path):
     """This function checks that the first run writes everything; a later run with nothing new keeps the file."""
     add_catalogue()
