@@ -44,7 +44,11 @@ from typing import TYPE_CHECKING, Any  # For type-only imports and Fire's untype
 
 import pandas as pd  # For rendering frames as CSV
 import requests  # For network errors reported as one line
-from wrapkit.cli import as_text, run  # For CSV text output and running Fire
+from wrapkit.cli import (
+    as_text,  # For arguments Fire read as numbers
+    run,  # For running Fire
+    set_parse_fns,  # For dates kept as typed
+)
 from wrapkit.http import QuotaExhausted  # For the quota error reported as one line
 from wrapkit.log import (
     configure_logging,  # For attaching the CLI log handlers
@@ -125,12 +129,15 @@ def _csv(frame: pd.DataFrame) -> str:
     Returns:
         The CSV text. Dates print as ``YYYY-MM-DD``; timestamps with a time
         zone (SWESTR's ``publication_time``) keep their time, in ISO 8601.
+        Lines end in a line feed alone, which Windows turns into its own line
+        end when the text is printed; the last line has none, as Fire adds it.
     """
     out = frame.copy()
     for col in out.columns:
         if isinstance(out[col].dtype, pd.DatetimeTZDtype):
             out[col] = out[col].map(lambda ts: ts.isoformat(), na_action="ignore")
-    return out.to_csv(index=False, date_format="%Y-%m-%d")
+    text = out.to_csv(index=False, date_format="%Y-%m-%d", lineterminator="\n")
+    return text.removesuffix("\n")
 
 
 class RiksbankCLI:
@@ -576,6 +583,8 @@ def main(argv: list[str] | None = None) -> Any:
             error (service failure, call limit, network failure, unknown
             series, invalid arguments, an output path that cannot be written).
     """  # ruff: ignore[extraneous-docstring-exception] - raised by wrapkit's run
+    # Fire would read --start 2026.10 as the number 2026.1, which is January.
+    set_parse_fns(RiksbankCLI, {"start": str, "end": str})
     return run(
         RiksbankCLI,
         name="riksbank",

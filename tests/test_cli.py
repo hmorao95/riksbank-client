@@ -104,6 +104,26 @@ def test_year_bounds_parsed_as_numbers():
 
 
 @responses.activate
+def test_month_with_a_dot_keeps_its_zero():
+    """This function checks that ``2026.10`` is October, as typed, not the number 2026.1 (January)."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-10-01/2026-10-31", "obs_sekeurpmi")
+    out = main(["observations", EUR, "--start", "2026.10", "--end", "2026.10"])
+    assert len(_frame(out)) == 13
+    add_route(f"{SWEA}/CalendarDays/2026-10-01/2026-10-31", "calendar_days")
+    assert len(_frame(main(["calendar", "2026.10", "2026.10"]))) == 2
+
+
+@responses.activate
+def test_tables_have_no_blank_lines(capsys):
+    """This function checks that a printed table has plain line ends and none after its last row, which Fire adds."""
+    add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
+    out = main(["latest", EUR])
+    assert out == f"series_code,date,value\n{EUR},2026-12-11,11.2785"
+    assert capsys.readouterr().out == f"{out}\n"
+
+
+@responses.activate
 def test_aggregates_cross_rates_calendar():
     """This function checks that ``aggregates``, ``cross-rates`` and ``calendar`` work."""
     add_catalogue()

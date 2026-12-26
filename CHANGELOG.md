@@ -68,6 +68,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exchanged dates. They raise `ValueError` and leave the file alone.
   `get_observations` and `get_aggregates` still return an empty frame for such
   a range. *Stored files:* a file with the header only; fetch it again.
+- On Windows, a table printed by the command line and redirected to a file
+  (`riksbank series > series.csv`) had an empty line after every row. Files
+  written by `to-csv` and `update-csv` are not concerned. *Stored files:*
+  delete the empty lines, or run the command again.
+- `--start 2026.10` was read as the number 2026.1, hence January 2026; `--end`
+  likewise. Both now reach the client as typed, so `2026.10` is October. The
+  form in the documentation, `2026-10`, was read correctly. *Stored files:*
+  only those fetched with a month written with a dot and ending in 10.
 
 ## [0.3.0] - 2026-12-24
 
