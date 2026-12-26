@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of requests is unchanged, except that an empty answer for a cross rate reads
   the catalogue, once per client. *Stored files:* output redirected from such
   a command holds only a header line; run it again with the right identifier.
+- `get_aggregates`, `get_cross_rates`, `get_swestr`, `swestr_latest` and
+  `get_series_info` used only the first of several identifiers
+  (`"SEKEURPMI,SEKUSDPMI"` or a list) and dropped the others without a word.
+  They raise `ValueError` for more than one. *Stored files:* the result names
+  its series, so a file that lacks one you asked for shows it; fetch the
+  missing series with a call of its own.
 
 ## [0.3.0] - 2026-12-24
 

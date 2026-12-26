@@ -108,6 +108,8 @@ What the options mean:
 
 - `series_ids` accepts one identifier (`"SEKEURPMI"`), a comma-separated
   string or a list. Identifiers are case-insensitive (sent upper-case).
+  Methods that take `series_id`, `rate_id`, or `base` and `quote_series` work
+  on one identifier each and refuse several with a `ValueError`.
 - `start` and `end` take a date or a period: `"2020"`, `"2020-Q2"`,
   `"2020-06"`, `"2020-06-15"`. A period covers all of it, so `end="2024"`
   keeps all of 2024. Without `start`, observations start at the series' first

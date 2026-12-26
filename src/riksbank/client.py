@@ -563,7 +563,7 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         Returns:
             Its :class:`SeriesInfo`.
         """
-        return self._infos(_normalise_ids(series_id))[0]
+        return self._infos([_one_id(series_id)])[0]
 
     def series_frame(self, group_id: int | None = None) -> pd.DataFrame:
         """
@@ -945,7 +945,7 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         if code not in AGGREGATIONS:
             msg = f"aggregation must be one of {', '.join(AGGREGATIONS)}, got {aggregation!r}."
             raise ValueError(msg)
-        info = self._infos(_normalise_ids(series_id))[0]
+        info = self._infos([_one_id(series_id)])[0]
         low, high = _first_day(start), _last_day(end)
         if code == "W":
             low, high = _first_week(start, low), _last_week(end, high)
@@ -999,7 +999,7 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             SeriesNotFoundError: If the answer is empty and an identifier is
                 not in the catalogue.
         """  # ruff: ignore[extraneous-docstring-exception] - raised by _infos
-        one, two = _normalise_ids(base)[0], _normalise_ids(quote_series)[0]
+        one, two = _one_id(base), _one_id(quote_series)
         low, high = _first_day(start), _last_day(end)
         path = f"CrossRates/{_segment(one)}/{_segment(two)}/{_iso(low)}"
         if high is not None:
@@ -1077,7 +1077,7 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             SeriesNotFoundError: If the service has nothing under an
                 identifier that is not one of :data:`SWESTR_IDS`.
         """
-        name = _normalise_ids(rate_id)[0]
+        name = _one_id(rate_id)
         kind = _swestr_kind(name)
         prefix = f"{kind}/" if kind else ("all/" if all_publications else "")
         params = [("fromDate", _iso(_first_day(start)))]
@@ -1112,7 +1112,7 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         Raises:
             SeriesNotFoundError: As :meth:`get_swestr`.
         """
-        name = _normalise_ids(rate_id)[0]
+        name = _one_id(rate_id)
         kind = _swestr_kind(name)
         path = f"{kind}/latest/{_segment(name)}" if kind else f"latest/{_segment(name)}"
         payload = self._get(SWESTR, path, not_found_ok=True)
@@ -1492,6 +1492,26 @@ def _normalise_ids(series_ids: str | Iterable[str]) -> list[str]:
         msg = "Give at least one Riksbank series identifier."
         raise ValueError(msg)
     return wanted
+
+
+def _one_id(identifier: str) -> str:
+    """
+    This function reads the argument of a method that takes a single identifier.
+
+    Args:
+        identifier: The identifier, in any case.
+
+    Returns:
+        It, stripped and upper-cased.
+
+    Raises:
+        ValueError: If several are given: the others would be lost.
+    """
+    names = _normalise_ids(identifier)
+    if len(names) > 1:
+        msg = f"This call takes one identifier, got {', '.join(names)}; call it once for each."
+        raise ValueError(msg)
+    return names[0]
 
 
 def _segment(value: str) -> str:

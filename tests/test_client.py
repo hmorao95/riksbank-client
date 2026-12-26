@@ -512,6 +512,31 @@ def test_no_identifiers():
         _normalise_ids(" , ")
 
 
+@pytest.mark.parametrize("two", [f"{EUR},{USD}", [EUR, USD], (EUR, USD)])
+def test_methods_for_one_identifier_refuse_two(client, two):
+    """This function checks that the methods for one series do not drop the others: they refuse them unasked."""
+    calls = [
+        lambda: client.get_series_info(two),
+        lambda: client.get_aggregates(two, "M", start="2026"),
+        lambda: client.get_cross_rates(two, "SEKNOKPMI", start="2026"),
+        lambda: client.get_cross_rates("SEKNOKPMI", two, start="2026"),
+        lambda: client.get_swestr(two),
+        lambda: client.swestr_latest(two),
+    ]
+    with responses.RequestsMock():
+        for call in calls:
+            with pytest.raises(ValueError, match=f"one identifier.*{EUR}, {USD}"):
+                call()
+
+
+@responses.activate
+def test_one_identifier_may_be_written_twice(client):
+    """This function checks that a list of one, or the same identifier twice, still counts as one."""
+    add_catalogue()
+    assert client.get_series_info([EUR]).series_id == EUR
+    assert client.get_series_info(f"{EUR}, sekeurpmi").series_id == EUR
+
+
 def test_path_segments_are_encoded():
     """This function checks that a slash in an identifier cannot change the path."""
     assert _segment("A/B C") == "A%2FB%20C"
