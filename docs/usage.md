@@ -243,7 +243,9 @@ logging.getLogger("riksbank").setLevel(logging.INFO)
 ## Errors
 
 Every package error derives from `riksbank.RiksbankError`. An unknown series
-raises `riksbank.SeriesNotFoundError` (with the identifiers in `.codes`); a call
+raises `riksbank.SeriesNotFoundError` (with the identifiers in `.codes`; for
+forecasts of one `policy_round`, where the service does not tell an unknown
+series from an unknown round, a `RiksbankHTTPError` that names both); a call
 over the limit raises `riksbank.RateLimitExceededError`; any other refused
 request raises `riksbank.RiksbankHTTPError` (with `status_code`, `url` and the
 service's message in `detail`). An HTML page where data was expected (a

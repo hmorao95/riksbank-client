@@ -955,3 +955,60 @@ def test_forecasts_of_everything(client):
     frame = client.get_forecasts()
     assert frame.empty
     assert "is_forecast" in frame.columns
+
+
+def _chain_text(error: BaseException | None) -> str:
+    """This function joins the texts of an error and of every error behind it."""
+    parts = []
+    while error is not None:
+        parts += [str(error), repr(error)]
+        error = error.__cause__ or error.__context__
+    return "\n".join(parts)
+
+
+@responses.activate
+def test_forecasts_unknown_series():
+    """This function checks that HTTP 404 for a series is a SeriesNotFoundError, without the key anywhere in its chain."""
+    add_route(f"{MPD}/forecasts", "forecasts_gdp", params={"series": "SEQGDPNAASA"})
+    add_route(f"{MPD}/forecasts", None, status=404, params={"series": "SEQGDPNAAS"})
+    client = RiksbankClient(api_key="made-up-key-123456")
+    with pytest.raises(SeriesNotFoundError, match="SEQGDPNAAS") as info:
+        client.get_forecasts(["SEQGDPNAASA", "seqgdpnaas"])
+    assert info.value.codes == ("SEQGDPNAAS",)
+    assert "made-up-key" not in _chain_text(info.value)
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("series", "hint"),
+    [
+        ("SEQGDPNAASA", "Unknown series SEQGDPNAASA or policy round 1999:1"),
+        (None, "Unknown policy round 1999:1"),
+    ],
+)
+def test_forecasts_unknown_round(series, hint):
+    """This function checks that with a round, HTTP 404 does not blame a series that may be right."""
+    add_route(f"{MPD}/forecasts", None, status=404)
+    client = RiksbankClient(api_key="made-up-key-123456")
+    with pytest.raises(RiksbankHTTPError, match=hint) as info:
+        client.get_forecasts(series, policy_round="1999:1")
+    assert info.value.status_code == 404
+    assert "made-up-key" not in _chain_text(info.value)
+
+
+@responses.activate
+def test_forecasts_other_errors_pass_through(client):
+    """This function checks that another refusal, or a 404 without a series and a round, stays what it is."""
+    add_route(f"{MPD}/forecasts", {"message": "Not here"}, status=404, params={})
+    add_route(
+        f"{MPD}/forecasts",
+        {"message": "No"},
+        status=400,
+        params={"series": "SEQGDPNAASA"},
+    )
+    with pytest.raises(RiksbankHTTPError, match="Not here") as info:
+        client.get_forecasts()
+    assert "Unknown" not in str(info.value)
+    with pytest.raises(RiksbankHTTPError, match="No") as info:
+        client.get_forecasts("SEQGDPNAASA")
+    assert info.value.status_code == 400

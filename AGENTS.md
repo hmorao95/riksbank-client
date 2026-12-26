@@ -274,6 +274,9 @@ static blob (headers `x-ms-access-tier`, **no Content-Type**); for
 and forecasts in one list per vintage (dates after the cut-off are
 forecasts). With `policy_round_name`, `vintages` is that one round's object,
 not a list (live, 2026-12-23). Without `series` every series comes back: large.
+An unknown series, and a known series with an unknown round, answer HTTP 404
+without a body (live, 2026-12-25), so only a request without a round tells
+that the series is unknown.
 
 ## Tests
 

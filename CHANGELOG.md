@@ -59,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one, in tables and in written files, and also when no series has a value.
   *Stored files:* a wide file lacks the column only if the series had no value
   in the range, so no value is missing from it.
+- `get_forecasts` raised a bare `RiksbankHTTPError` [404] for an unknown
+  series. It raises `SeriesNotFoundError`, as documented. With `policy_round`
+  the service does not say whether the series or the round is unknown: the
+  error stays a `RiksbankHTTPError` and its message names both.
 
 ## [0.3.0] - 2026-12-24
 

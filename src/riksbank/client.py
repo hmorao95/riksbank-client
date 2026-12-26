@@ -24,6 +24,7 @@ from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     Any,  # For untyped JSON values
     Literal,  # For the frame shape options
+    NoReturn,  # For the helper that always raises
     overload,  # For the typed observation overloads
     override,  # For marking BaseClient hook overrides
 )
@@ -1200,7 +1201,14 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             ``policy_round_end_date``, ``date``, ``value`` and
             ``is_forecast`` (the date is after the cut-off), sorted by series,
             round and date.
-        """
+
+        Raises:
+            SeriesNotFoundError: If the service does not know a series.
+            RiksbankHTTPError: If it knows no such round, or refuses the
+                request. It answers alike for an unknown series and an
+                unknown round, so with ``policy_round`` the message names
+                both.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _raise_no_forecasts
         wanted: list[str | None] = (
             list(_normalise_ids(series_ids)) if series_ids is not None else [None]
         )
@@ -1211,7 +1219,12 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
                 params.append(("series", series))
             if policy_round is not None:
                 params.append(("policy_round_name", str(policy_round).strip()))
-            payload = _as_dict(self._get(MONETARY_POLICY, "forecasts", params))
+            try:
+                payload = _as_dict(self._get(MONETARY_POLICY, "forecasts", params))
+            except RiksbankHTTPError as exc:
+                if exc.status_code != requests.codes.not_found or not params:
+                    raise
+                _raise_no_forecasts(exc, series, policy_round)
             rows.extend(_forecast_rows(payload.get("data") or []))
         frame = _forecast_frame(rows)
         _log.info("Fetched %d forecast rows", len(frame))
@@ -1437,6 +1450,32 @@ def _raise_for_error(response: requests.Response, redact: Callable[[str], str]) 
     if status == _UNAUTHORIZED:
         detail = f"{detail} Check the API key ({API_KEY_ENV}).".strip()
     raise RiksbankHTTPError(status, url, detail)
+
+
+def _raise_no_forecasts(
+    error: RiksbankHTTPError, series: str | None, policy_round: str | None
+) -> NoReturn:
+    """
+    This function says what is unknown when the forecasts request finds nothing (HTTP 404).
+
+    Args:
+        error: The refused request.
+        series: The series asked for, if any.
+        policy_round: The round asked for, if any.
+
+    Raises:
+        SeriesNotFoundError: For a series alone.
+        RiksbankHTTPError: With a round: it names what may be wrong.
+    """
+    if policy_round is None and series is not None:
+        raise SeriesNotFoundError([series]) from None
+    wanted = f"series {series} or " if series is not None else ""
+    hint = (
+        f"Unknown {wanted}policy round {policy_round} "
+        "(see forecast_series() and policy_rounds())."
+    )
+    detail = f"{error.detail} {hint}".strip()
+    raise RiksbankHTTPError(error.status_code, error.url, detail) from None
 
 
 def _as_list(payload: Any) -> list[dict[str, Any]]:
