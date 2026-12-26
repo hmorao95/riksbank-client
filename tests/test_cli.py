@@ -115,6 +115,15 @@ def test_month_with_a_dot_keeps_its_zero():
 
 
 @responses.activate
+def test_bounds_keep_what_fire_reads_as_text_or_none():
+    """This function checks that quotes around a bound are taken off, and that ``None`` is no bound."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-10-01", "obs_sekeurpmi")
+    argv = ["observations", EUR, "--start", '"2026.10"', "--end", "None"]
+    assert len(_frame(main(argv))) == 13
+
+
+@responses.activate
 def test_tables_have_no_blank_lines(capsys):
     """This function checks that a printed table has plain line ends and none after its last row, which Fire adds."""
     add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")

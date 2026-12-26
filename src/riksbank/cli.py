@@ -119,6 +119,24 @@ def _whole(value: Any, flag: str) -> int:
     raise ValueError(msg)
 
 
+def _bound(text: str) -> str | None:
+    """
+    This function reads ``--start`` and ``--end`` as typed.
+
+    Fire on its own reads the month ``2026.10`` as the number 2026.1, which is
+    January. Quotes around the text and the word ``None`` keep the meaning
+    Fire gives them.
+
+    Args:
+        text: What was typed.
+
+    Returns:
+        The bound, or ``None`` for no bound.
+    """
+    bare = text.strip("\"'")
+    return None if bare == "None" else bare
+
+
 def _csv(frame: pd.DataFrame) -> str:
     """
     This function renders a frame as CSV text with ISO dates.
@@ -583,8 +601,7 @@ def main(argv: list[str] | None = None) -> Any:
             error (service failure, call limit, network failure, unknown
             series, invalid arguments, an output path that cannot be written).
     """  # ruff: ignore[extraneous-docstring-exception] - raised by wrapkit's run
-    # Fire would read --start 2026.10 as the number 2026.1, which is January.
-    set_parse_fns(RiksbankCLI, {"start": str, "end": str})
+    set_parse_fns(RiksbankCLI, {"start": _bound, "end": _bound})
     return run(
         RiksbankCLI,
         name="riksbank",
