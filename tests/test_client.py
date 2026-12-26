@@ -594,8 +594,9 @@ def test_aggregates(client):
     assert str(frame["start"].dtype) == "datetime64[ns]"
 
 
-def _aggregates_service() -> None:
-    """This function serves aggregates as the service does: a period that a bound cuts is left out."""
+def _aggregates_service(monkeypatch: pytest.MonkeyPatch, today: str) -> None:
+    """This function serves aggregates, on ``today``, as the service does: a period that a bound cuts is left out."""
+    monkeypatch.setattr("riksbank.client._today", lambda: dt.date.fromisoformat(today))
 
     def answer(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
         """This function answers with the periods that lie wholly between the two dates."""
@@ -641,10 +642,10 @@ def _aggregates_service() -> None:
         (2026, 53, "2025-12-29/2027-01-03"),  # week 53 ends in 2027
     ],
 )
-def test_weekly_aggregates_of_a_year(client, year, weeks, asked):
+def test_weekly_aggregates_of_a_year(client, monkeypatch, year, weeks, asked):
     """This function checks that a year has all its ISO weeks, the ones at both turns included, and no other."""
     add_catalogue()
-    _aggregates_service()
+    _aggregates_service(monkeypatch, "2028-01-31")
     frame = client.get_aggregates(EUR, "W", start=str(year), end=str(year))
     assert str(responses.calls[-1].request.url).endswith(f"/W/{asked}")
     assert frame["year"].unique().tolist() == [year]
@@ -666,10 +667,10 @@ def test_weekly_aggregates_of_a_year(client, year, weeks, asked):
         ("Y", "Y"),
     ],
 )
-def test_aggregates_in_parts_lose_and_repeat_nothing(client, code, parts):
+def test_aggregates_in_parts_lose_and_repeat_nothing(client, monkeypatch, code, parts):
     """This function checks that years, quarters or months asked one by one add up to one call over all of them."""
     add_catalogue()
-    _aggregates_service()
+    _aggregates_service(monkeypatch, "2028-01-31")
     labels = [
         str(p) if parts != "Q" else f"{p.year}-Q{p.quarter}"
         for p in pd.period_range("2019", "2027-12", freq=parts)
@@ -681,10 +682,10 @@ def test_aggregates_in_parts_lose_and_repeat_nothing(client, code, parts):
 
 
 @responses.activate
-def test_weekly_aggregates_between_days(client, caplog):
+def test_weekly_aggregates_between_days(client, caplog, monkeypatch):
     """This function checks that days are kept as given, with a warning when one of them cuts a week."""
     add_catalogue()
-    _aggregates_service()
+    _aggregates_service(monkeypatch, "2028-01-31")
     frame = client.get_aggregates(EUR, "W", start="2026-01-01", end="2026-01-14")
     assert frame["period"].tolist() == [2]
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
@@ -698,6 +699,24 @@ def test_weekly_aggregates_between_days(client, caplog):
     client.get_aggregates(EUR, "W", start="2026", end="2026-03")
     client.get_aggregates(EUR, "M", start="2026-01-15", end="2026-03-10")
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+@responses.activate
+def test_aggregates_to_a_day_after_today(client, monkeypatch):
+    """This function checks that an end after today is asked for as today, which cuts the running period."""
+    add_catalogue()
+    _aggregates_service(monkeypatch, "2026-12-16")
+    for code, asked, last in (
+        ("W", "2025-12-29/2026-12-16", 50),
+        ("M", "2026-01-01/2026-12-16", 11),
+        ("Q", "2026-01-01/2026-12-16", 3),
+    ):
+        frame = client.get_aggregates(EUR, code, start="2026", end="2026")
+        assert str(responses.calls[-1].request.url).endswith(f"/{code}/{asked}")
+        assert frame["period"].iloc[-1] == last
+    sent = len(responses.calls)
+    assert client.get_aggregates(EUR, "W", start="2027", end="2027").empty
+    assert len(responses.calls) == sent
 
 
 @responses.activate

@@ -237,7 +237,12 @@ means today.
   2026-01-14 gave week 2 alone, from 2025-12-15 to 2026-01-18 weeks 51 to 3,
   with week 1 of 2026 from 2025-12-29 to 2026-01-02 (live, 2026-12-25). Weeks
   carry the ISO year and number, so the client asks for whole ISO weeks when a
-  bound is a year, quarter or month (`_first_week`, `_last_week`).
+  bound is a year, quarter or month (`_first_week`, `_last_week`). A week is
+  whole when the range ends on its Friday (to 2026-01-02: week 1 with the same
+  values), and an end after today is accepted: to 2027-01-03 gave weeks up to
+  52, without week 53, which had no values yet (live, 2026-12-26, a Saturday).
+  Whether such an end returns a period that is still running was not seen, so
+  the client asks to today at most.
 - `CrossRates/{id1}/{id2}/{from}[/{to}]`: `{date, value}`, the price of
   currency 1 in currency 2 (`SEKUSDPMI/SEKEURPMI` was 0.92421 euros per
   dollar on 2026-12-11, 10.42375 / 11.2785). `CrossRateAggregates/...` exists; not wrapped.

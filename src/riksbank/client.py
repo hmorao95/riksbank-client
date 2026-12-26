@@ -776,7 +776,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             ``series_code``, ``description`` (the series' mid description),
             ``value`` (``float64``) and ``unit`` (always ``<NA>``: the API
             states no units), sorted by series code then date. With
-            ``wide=True``, one column per series code.
+            ``wide=True``, one column per series code. No rows when ``start``
+            lies after ``end``.
 
         Raises:
             SeriesNotFoundError: If any identifier is not in the catalogue.
@@ -947,17 +948,19 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             aggregation: ``"W"``, ``"M"`` (default), ``"Q"`` or ``"Y"``.
             start: First date or period; the series' first observation when
                 ``None``.
-            end: Last date or period; today when ``None``.
+            end: Last date or period; today when ``None`` or later than today.
 
         Returns:
             Columns ``series_code``, ``year`` (for weeks, the ISO year),
             ``period`` (the week, month or quarter number in the year),
             ``start`` and ``end`` (the period's first and last banking day),
             ``average``, ``min``, ``max``, ``ultimo`` (the value on the
-            period's last banking day) and ``observation_count``.
+            period's last banking day) and ``observation_count``. Empty when
+            ``start`` lies after ``end``.
 
         Raises:
-            ValueError: If ``aggregation`` is not one of :data:`AGGREGATIONS`.
+            ValueError: If ``aggregation`` is not one of :data:`AGGREGATIONS`,
+                or several identifiers are given.
         """
         code = str(aggregation).strip().upper()
         if code not in AGGREGATIONS:
@@ -967,6 +970,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         low, high = _first_day(start), _last_day(end)
         if code == "W":
             low, high = _first_week(start, low), _last_week(end, high)
+        if high is not None:
+            # Today cuts the running period, so the service leaves it out.
+            high = min(high, _today())
         first = _later(low, info.first_date)
         columns = ["series_code", *_AGGREGATE_COLUMNS.values()]
         if first is None or first > (high or _today()):

@@ -55,7 +55,7 @@ What the options mean:
   to the year, quarter or month that holds its Thursday (ISO 8601), so
   `get_aggregates("SEKEURPMI", "W", start="2026")` begins with week 1 of 2026,
   from 29 December 2025. A day is taken as given: `start="2026-01-01"` loses
-  that week, with a warning in the log.
+  that week, with a warning in the log. An `end` after today counts as today.
 - `lang` selects the language of the SWEA catalogue and group names, `"en"`
   (default) or `"sv"`.
 

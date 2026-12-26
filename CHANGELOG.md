@@ -80,6 +80,15 @@ recognise a file made with one of them, and what to do with it.
   form in the documentation, `2026-10`, was read correctly. *Stored files:*
   only those fetched with a month written with a dot and ending in 10.
 
+### Changed
+
+- `get_aggregates` asks for an `end` after today, such as `"2026"` during 2026,
+  as today. The service leaves out a week, month, quarter or year that today
+  cuts; whether it does so for a later `end` was not checked. *Stored files:*
+  if a file was fetched with such an `end`, compare the `end` of its last row
+  with the last banking day of that period. If it is earlier, the row holds
+  only the days up to the download: fetch it again.
+
 ## [0.3.0] - 2026-12-24
 
 ### Fixed
