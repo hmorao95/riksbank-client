@@ -226,7 +226,10 @@ means today.
   `seknokpmi`).
 - An unknown series answers **HTTP 204 with an empty body**, not 404. The
   client checks identifiers against the catalogue before asking for
-  observations, and treats 204 from `Observations/Latest` as unknown.
+  observations, and treats 204 from `Observations/Latest` as unknown. A cross
+  rate answers 204 too (live, 2026-12-25), and so does a known pair without
+  data: `get_cross_rates` reads the catalogue only then, so a good call stays
+  one request.
 - `ObservationAggregates/{id}/{W|M|Q|Y}/{from}[/{to}]`: `{year, seqNr, from,
   to, average, min, max, ultimo, observationCount}`; a period still running
   is left out (on 2026-12-11, monthly from 2026-09-01 gave September to
@@ -254,7 +257,9 @@ values. Rates are `{rate, date, pctl12_5, pctl87_5, volume,
 alternativeCalculation, alternativeCalculationReason, publicationTime,
 republication, numberOfTransactions, numberOfAgents}`; averages `{rate, date,
 startDate, publicationTime, republication}`; the index `{value, date,
-publicationTime, republication}`. Nothing found is HTTP 404. Live:
+publicationTime, republication}`. Nothing found is HTTP 404 without a body,
+for an unknown identifier too (live, 2026-12-25), so the client raises
+`SeriesNotFoundError` on a 404 for an identifier outside `SWESTR_IDS`. Live:
 `SWESTR?fromDate=2021-09-01` gave 1,329 rows from 2021-09-01 to 2026-12-10
 (the value for a day is published the next banking day).
 

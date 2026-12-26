@@ -197,6 +197,29 @@ def test_unknown_series_is_a_clean_error(capsys):
     assert capsys.readouterr().err.strip() == "Error: Unknown Riksbank series: NOPE"
 
 
+@responses.activate
+@pytest.mark.parametrize(
+    ("argv", "unknown"),
+    [
+        (["cross-rates", "SEKUSD", EUR, "--start", "2026-12-01"], "SEKUSD"),
+        (["swestr", "SWESTER", "--start", "2026-12-01"], "SWESTER"),
+        (["swestr-latest", "SWESTER"], "SWESTER"),
+    ],
+)
+def test_mistyped_identifier_is_a_clean_error(capsys, argv, unknown):
+    """This function checks that a mistyped currency or rate exits 1 instead of printing an empty table."""
+    add_catalogue()
+    add_route(f"{SWEA}/CrossRates/SEKUSD/{EUR}/2026-12-01", None, status=204)
+    add_route(f"{SWESTR}/SWESTER", None, status=404)
+    add_route(f"{SWESTR}/latest/SWESTER", None, status=404)
+    with pytest.raises(SystemExit) as info:
+        main(argv)
+    assert info.value.code == 1
+    printed = capsys.readouterr()
+    assert printed.err.strip() == f"Error: Unknown Riksbank series: {unknown}"
+    assert not printed.out
+
+
 def test_bad_language_is_a_clean_error(capsys):
     """This function checks that an unknown language is reported, not a traceback."""
     with pytest.raises(SystemExit):

@@ -715,6 +715,34 @@ def test_cross_rates_open_end(client):
     assert len(client.get_cross_rates(USD, EUR, start="2026-12-01")) == 9
 
 
+@responses.activate
+def test_cross_rates_unknown_series(client):
+    """This function checks that a mistyped currency is an error; the catalogue is read only for an empty answer."""
+    add_route(f"{SWEA}/CrossRates/{USD}/{EUR}/2026-12-01", "cross_usd_eur")
+    add_route(f"{SWEA}/CrossRates/SEKUSD/{EUR}/2026-12-01", None, status=204)
+    add_route(f"{SWEA}/CrossRates/{USD}/SEKEUR/2026-12-01", None, status=204)
+    add_catalogue()
+    assert len(client.get_cross_rates(USD, EUR, start="2026-12-01")) == 9
+    assert len(responses.calls) == 1
+    with pytest.raises(SeriesNotFoundError, match="SEKUSD") as info:
+        client.get_cross_rates("SEKUSD", EUR, start="2026-12-01")
+    assert info.value.codes == ("SEKUSD",)
+    assert len(responses.calls) == 3
+    with pytest.raises(SeriesNotFoundError, match="SEKEUR"):
+        client.get_cross_rates(USD, "SEKEUR", start="2026-12-01")
+    assert len(responses.calls) == 4  # the catalogue is kept
+
+
+@responses.activate
+def test_cross_rates_without_data_are_empty(client):
+    """This function checks that two known currencies without a value in the range give an empty frame."""
+    add_route(f"{SWEA}/CrossRates/{USD}/{EUR}/2026-12-12", None, status=204)
+    add_catalogue()
+    frame = client.get_cross_rates(USD, EUR, start="2026-12-12")
+    assert frame.empty
+    assert frame.columns.tolist() == ["date", "base", "quote", "value"]
+
+
 def test_cross_rates_need_a_start(client):
     """This function checks that the start date is required."""
     with pytest.raises(ValueError, match="start date is required"):
@@ -782,6 +810,36 @@ def test_swestr_not_found_is_empty(client):
     frame = client.get_swestr(start="2030-01-01")
     assert frame.empty
     assert frame.columns.tolist() == ["date", "rate_id", "value"]
+
+
+@responses.activate
+def test_swestr_unknown_identifier(client):
+    """This function checks that HTTP 404 for an identifier SWESTR does not have is an error, not an empty frame."""
+    add_route(f"{SWESTR}/avg/SWESTRAVG12M", None, status=404)
+    add_route(f"{SWESTR}/avg/latest/SWESTRAVG12M", None, status=404)
+    add_route(f"{SWESTR}/STIBOR", None, status=404)
+    with pytest.raises(SeriesNotFoundError, match="SWESTRAVG12M") as info:
+        client.get_swestr("swestravg12m", start="2026-12-01")
+    assert info.value.codes == ("SWESTRAVG12M",)
+    with pytest.raises(SeriesNotFoundError, match="STIBOR"):
+        client.get_swestr("STIBOR", start="2026-12-01")
+    with pytest.raises(SeriesNotFoundError, match="SWESTRAVG12M"):
+        client.swestr_latest("SWESTRAVG12M")
+    assert len(responses.calls) == 3
+
+
+@responses.activate
+def test_swestr_latest_without_a_value_is_empty(client):
+    """This function checks that HTTP 404 for a known rate still gives an empty frame."""
+    add_route(f"{SWESTR}/latest/SWESTR", None, status=404)
+    assert client.swestr_latest().empty
+
+
+@responses.activate
+def test_swestr_identifier_added_later(client):
+    """This function checks that a rate the client does not list yet is returned when the service has it."""
+    add_route(f"{SWESTR}/avg/SWESTRAVG12M", "swestr_avg1m")
+    assert not client.get_swestr("SWESTRAVG12M", start="2026-12-01").empty
 
 
 @responses.activate

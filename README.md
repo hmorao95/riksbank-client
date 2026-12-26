@@ -128,7 +128,9 @@ Each SWEA series takes one request; `get_observations`, `get_aggregates` and
 memory for the client's life) for the descriptions and first dates. Without a
 key the limit is 5 requests a minute, so the client waits 12 s between them:
 two series cost three requests, about half a minute. `latest_by_group` gets a
-whole group in one request.
+whole group in one request. `get_cross_rates` takes one request; it reads the
+catalogue only when the answer is empty, to tell a mistyped identifier from a
+range without values.
 
 ## Tidy output
 

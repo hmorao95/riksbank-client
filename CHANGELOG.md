@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   downloads by year, quarter or month. They skip a number in `period`, usually
   week 1 or the last week of a year, or begin or end one week short. The rows
   they do hold are right.
+- `get_cross_rates`, `get_swestr` and `swestr_latest` returned an empty table
+  for a mistyped identifier, and the command line exited with status 0. They
+  now raise `SeriesNotFoundError`, and the command exits with status 1. Known
+  identifiers without data in the range still give an empty table. The number
+  of requests is unchanged, except that an empty answer for a cross rate reads
+  the catalogue, once per client. *Stored files:* output redirected from such
+  a command holds only a header line; run it again with the right identifier.
 
 ## [0.3.0] - 2026-12-24
 

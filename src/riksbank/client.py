@@ -981,6 +981,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         For example ``get_cross_rates("SEKUSDPMI", "SEKEURPMI", ...)`` gives
         the price of one US dollar in euros.
 
+        One request, plus the catalogue (once per client) when the answer is
+        empty: the service says nothing about an identifier it does not know.
+
         Args:
             base: The series of the currency priced (``SEKUSDPMI``).
             quote_series: The series of the currency it is priced in
@@ -989,8 +992,13 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             end: Last date or period; today when ``None``.
 
         Returns:
-            Columns ``date``, ``base``, ``quote`` and ``value``.
-        """
+            Columns ``date``, ``base``, ``quote`` and ``value`` (empty when
+            the range has no values).
+
+        Raises:
+            SeriesNotFoundError: If the answer is empty and an identifier is
+                not in the catalogue.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _infos
         one, two = _normalise_ids(base)[0], _normalise_ids(quote_series)[0]
         low, high = _first_day(start), _last_day(end)
         path = f"CrossRates/{_segment(one)}/{_segment(two)}/{_iso(low)}"
@@ -1000,6 +1008,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             {"date": r.get("date"), "base": one, "quote": two, "value": r.get("value")}
             for r in _as_list(self._get(SWEA, path))
         ]
+        if not rows:
+            # HTTP 204 for an unknown series too: tell the two cases apart.
+            self._infos([one, two])
         _log.info("Fetched %d cross rates %s/%s", len(rows), one, two)
         return _dated(pd.DataFrame(rows, columns=["date", "base", "quote", "value"]))
 
@@ -1061,6 +1072,10 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             ``alternative_calculation`` and its reason; for an average its
             ``start_date``; and for all, ``publication_time`` and
             ``republication``. Empty when nothing was published in the period.
+
+        Raises:
+            SeriesNotFoundError: If the service has nothing under an
+                identifier that is not one of :data:`SWESTR_IDS`.
         """
         name = _normalise_ids(rate_id)[0]
         kind = _swestr_kind(name)
@@ -1077,6 +1092,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             if isinstance(payload, list)
             else ([] if payload is None else [payload])
         )
+        if not rows and name not in SWESTR_IDS:
+            raise SeriesNotFoundError([name])
         frame = _swestr_frame(name, rows)
         _log.info("Fetched %d %s values", len(frame), name)
         return frame
@@ -1091,11 +1108,16 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         Returns:
             One row, with the columns of :meth:`get_swestr` (empty if the
             service has none).
+
+        Raises:
+            SeriesNotFoundError: As :meth:`get_swestr`.
         """
         name = _normalise_ids(rate_id)[0]
         kind = _swestr_kind(name)
         path = f"{kind}/latest/{_segment(name)}" if kind else f"latest/{_segment(name)}"
         payload = self._get(SWESTR, path, not_found_ok=True)
+        if payload is None and name not in SWESTR_IDS:
+            raise SeriesNotFoundError([name])
         return _swestr_frame(name, [] if payload is None else [_as_dict(payload)])
 
     # -- Monetary policy forecasts -----------------------------------------
