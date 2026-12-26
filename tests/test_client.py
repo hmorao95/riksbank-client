@@ -3,8 +3,11 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import datetime as dt  # For moments around midnight
+import json  # For encoding a mocked answer
+import re  # For matching the aggregate addresses
+from typing import TYPE_CHECKING  # For the request type hint
 
-import pandas as pd  # For expected timestamps and missing values
+import pandas as pd  # For expected timestamps, periods and missing values
 import pytest  # For approx and raises
 import responses  # For mocking the Riksbank APIs
 
@@ -35,6 +38,9 @@ from tests.conftest import (
     load,  # For loading fixture payloads
     one_round_forecasts,  # For the answer to a single policy round
 )
+
+if TYPE_CHECKING:
+    import requests  # For the mocked request's type
 
 # -- construction -----------------------------------------------------------
 
@@ -492,18 +498,59 @@ def test_observations_wide_and_polars(client):
 
 
 @responses.activate
+def test_wide_keeps_a_series_without_values(client):
+    """This function checks that each requested series has a column, empty when it has no value in the range."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-11-25", "obs_sekeurpmi")
+    add_route(f"{SWEA}/Observations/{USD}/2026-11-25", None, status=204)
+    wide = client.get_observations([USD, EUR], start="2026-11-25", wide=True)
+    assert wide.columns.tolist() == ["date", EUR, USD]
+    assert len(wide) == 13
+    assert wide[USD].isna().all()
+    assert wide.dtypes[USD] == "float64"
+    assert wide.columns.name is None
+
+
+@responses.activate
 def test_wide_of_nothing(client):
-    """This function checks that an empty result pivots to a frame with only a date column."""
+    """This function checks that an empty result pivots to no rows, with the date and the requested series as columns."""
     add_catalogue()
     add_route(f"{SWEA}/Observations/{EUR}/2026-12-12", None, status=204)
     wide = client.get_observations(EUR, start="2026-12-12", wide=True)
-    assert wide.columns.tolist() == ["date"]
+    assert wide.empty
+    assert wide.columns.tolist() == ["date", EUR]
+    assert wide.dtypes.astype(str).tolist() == ["datetime64[ns]", "float64"]
 
 
 def test_no_identifiers():
     """This function checks that an empty identifier list is an error."""
     with pytest.raises(ValueError, match="at least one"):
         _normalise_ids(" , ")
+
+
+@pytest.mark.parametrize("two", [f"{EUR},{USD}", [EUR, USD], (EUR, USD)])
+def test_methods_for_one_identifier_refuse_two(client, two):
+    """This function checks that the methods for one series do not drop the others: they refuse them unasked."""
+    calls = [
+        lambda: client.get_series_info(two),
+        lambda: client.get_aggregates(two, "M", start="2026"),
+        lambda: client.get_cross_rates(two, "SEKNOKPMI", start="2026"),
+        lambda: client.get_cross_rates("SEKNOKPMI", two, start="2026"),
+        lambda: client.get_swestr(two),
+        lambda: client.swestr_latest(two),
+    ]
+    with responses.RequestsMock():
+        for call in calls:
+            with pytest.raises(ValueError, match=f"one identifier.*{EUR}, {USD}"):
+                call()
+
+
+@responses.activate
+def test_one_identifier_may_be_written_twice(client):
+    """This function checks that a list of one, or the same identifier twice, still counts as one."""
+    add_catalogue()
+    assert client.get_series_info([EUR]).series_id == EUR
+    assert client.get_series_info(f"{EUR}, sekeurpmi").series_id == EUR
 
 
 def test_path_segments_are_encoded():
@@ -545,6 +592,131 @@ def test_aggregates(client):
     assert frame["period"].tolist() == [9, 10, 11]
     assert frame["series_code"].iloc[0] == EUR
     assert str(frame["start"].dtype) == "datetime64[ns]"
+
+
+def _aggregates_service(monkeypatch: pytest.MonkeyPatch, today: str) -> None:
+    """This function serves aggregates, on ``today``, as the service does: a period that a bound cuts is left out."""
+    monkeypatch.setattr("riksbank.client._today", lambda: dt.date.fromisoformat(today))
+
+    def answer(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
+        """This function answers with the periods that lie wholly between the two dates."""
+        code, low, high = str(request.url).split("/")[-3:]
+        rows = []
+        for period in pd.period_range(low, high, freq=code):
+            first, last = period.start_time.date(), period.end_time.date()
+            if str(first) < low or str(last) > high:
+                continue
+            week = first.isocalendar()
+            number = {
+                "W": week.week,
+                "M": first.month,
+                "Q": (first.month + 2) // 3,
+                "Y": 1,
+            }[code]
+            rows.append(
+                {
+                    "year": week.year if code == "W" else first.year,
+                    "seqNr": number,
+                    "from": str(first),
+                    "to": str(last),
+                    "average": 1.0,
+                }
+            )
+        return 200, {"Content-Type": "application/json"}, json.dumps(rows)
+
+    responses.add_callback(
+        responses.GET,
+        re.compile(f"{SWEA}/ObservationAggregates/{EUR}/.*"),
+        callback=answer,
+    )
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("year", "weeks", "asked"),
+    [
+        (2020, 53, "2019-12-30/2021-01-03"),  # a leap year with 53 weeks
+        (2021, 52, "2021-01-04/2022-01-02"),  # 1 January is in week 53 of 2020
+        (2024, 52, "2024-01-01/2024-12-29"),  # 1 January is a Monday
+        (2025, 52, "2024-12-30/2025-12-28"),  # week 1 begins in 2024
+        (2026, 53, "2025-12-29/2027-01-03"),  # week 53 ends in 2027
+    ],
+)
+def test_weekly_aggregates_of_a_year(client, monkeypatch, year, weeks, asked):
+    """This function checks that a year has all its ISO weeks, the ones at both turns included, and no other."""
+    add_catalogue()
+    _aggregates_service(monkeypatch, "2028-01-31")
+    frame = client.get_aggregates(EUR, "W", start=str(year), end=str(year))
+    assert str(responses.calls[-1].request.url).endswith(f"/W/{asked}")
+    assert frame["year"].unique().tolist() == [year]
+    assert frame["period"].tolist() == list(range(1, weeks + 1))
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("code", "parts"),
+    [
+        ("W", "Y"),
+        ("W", "Q"),
+        ("W", "M"),
+        ("M", "Y"),
+        ("M", "Q"),
+        ("M", "M"),
+        ("Q", "Y"),
+        ("Q", "Q"),
+        ("Y", "Y"),
+    ],
+)
+def test_aggregates_in_parts_lose_and_repeat_nothing(client, monkeypatch, code, parts):
+    """This function checks that years, quarters or months asked one by one add up to one call over all of them."""
+    add_catalogue()
+    _aggregates_service(monkeypatch, "2028-01-31")
+    labels = [
+        str(p) if parts != "Q" else f"{p.year}-Q{p.quarter}"
+        for p in pd.period_range("2019", "2027-12", freq=parts)
+    ]
+    whole = client.get_aggregates(EUR, code, start="2019", end="2027")
+    found = [client.get_aggregates(EUR, code, start=x, end=x) for x in labels]
+    joined = pd.concat([f for f in found if not f.empty], ignore_index=True)
+    pd.testing.assert_frame_equal(joined, whole)
+
+
+@responses.activate
+def test_weekly_aggregates_between_days(client, caplog, monkeypatch):
+    """This function checks that days are kept as given, with a warning when one of them cuts a week."""
+    add_catalogue()
+    _aggregates_service(monkeypatch, "2028-01-31")
+    frame = client.get_aggregates(EUR, "W", start="2026-01-01", end="2026-01-14")
+    assert frame["period"].tolist() == [2]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 2
+    assert "week of 2025-12-29" in warnings[0]
+    assert "week of 2026-01-12" in warnings[1]
+
+    caplog.clear()
+    frame = client.get_aggregates(EUR, "W", start="2025-12-29", end="2026-01-18")
+    assert frame["period"].tolist() == [1, 2, 3]
+    client.get_aggregates(EUR, "W", start="2026", end="2026-03")
+    client.get_aggregates(EUR, "M", start="2026-01-15", end="2026-03-10")
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+@responses.activate
+def test_aggregates_to_a_day_after_today(client, monkeypatch):
+    """This function checks that an end after today is asked for as today, which cuts the running period."""
+    add_catalogue()
+    _aggregates_service(monkeypatch, "2026-12-16")
+    for code, asked, last in (
+        ("W", "2025-12-29/2026-12-16", 50),
+        ("M", "2026-01-01/2026-12-16", 11),
+        ("Q", "2026-01-01/2026-12-16", 3),
+    ):
+        frame = client.get_aggregates(EUR, code, start="2026", end="2026")
+        assert str(responses.calls[-1].request.url).endswith(f"/{code}/{asked}")
+        assert frame["period"].iloc[-1] == last
+    sent = len(responses.calls)
+    assert client.get_aggregates(EUR, "W", start="2027", end="2027").empty
+    assert len(responses.calls) == sent
 
 
 @responses.activate
@@ -603,6 +775,34 @@ def test_cross_rates_open_end(client):
     assert len(client.get_cross_rates(USD, EUR, start="2026-12-01")) == 9
 
 
+@responses.activate
+def test_cross_rates_unknown_series(client):
+    """This function checks that a mistyped currency is an error; the catalogue is read only for an empty answer."""
+    add_route(f"{SWEA}/CrossRates/{USD}/{EUR}/2026-12-01", "cross_usd_eur")
+    add_route(f"{SWEA}/CrossRates/SEKUSD/{EUR}/2026-12-01", None, status=204)
+    add_route(f"{SWEA}/CrossRates/{USD}/SEKEUR/2026-12-01", None, status=204)
+    add_catalogue()
+    assert len(client.get_cross_rates(USD, EUR, start="2026-12-01")) == 9
+    assert len(responses.calls) == 1
+    with pytest.raises(SeriesNotFoundError, match="SEKUSD") as info:
+        client.get_cross_rates("SEKUSD", EUR, start="2026-12-01")
+    assert info.value.codes == ("SEKUSD",)
+    assert len(responses.calls) == 3
+    with pytest.raises(SeriesNotFoundError, match="SEKEUR"):
+        client.get_cross_rates(USD, "SEKEUR", start="2026-12-01")
+    assert len(responses.calls) == 4  # the catalogue is kept
+
+
+@responses.activate
+def test_cross_rates_without_data_are_empty(client):
+    """This function checks that two known currencies without a value in the range give an empty frame."""
+    add_route(f"{SWEA}/CrossRates/{USD}/{EUR}/2026-12-12", None, status=204)
+    add_catalogue()
+    frame = client.get_cross_rates(USD, EUR, start="2026-12-12")
+    assert frame.empty
+    assert frame.columns.tolist() == ["date", "base", "quote", "value"]
+
+
 def test_cross_rates_need_a_start(client):
     """This function checks that the start date is required."""
     with pytest.raises(ValueError, match="start date is required"):
@@ -646,6 +846,16 @@ def test_swestr_range(client):
 
 
 @responses.activate
+def test_swestr_default_start(client):
+    """This function checks that without a start, the test values are asked from 2021, the others from the first official rate."""
+    for path in ("PRESWESTR", "SWESTR", "avg/SWESTRAVG1M", "index/SWESTRINDEX"):
+        add_route(f"{SWESTR}/{path}", None, status=404)
+        client.get_swestr(path.rsplit("/", maxsplit=1)[-1])
+    starts = [str(c.request.url).rsplit("=", 1)[1] for c in responses.calls]
+    assert starts == ["2021-01-01", "2021-09-01", "2021-09-01", "2021-09-01"]
+
+
+@responses.activate
 def test_swestr_all_publications(client):
     """This function checks that all_publications asks the all/ endpoint."""
     add_route(f"{SWESTR}/all/SWESTR", "swestr_range", params={"fromDate": "2026-12-01"})
@@ -670,6 +880,36 @@ def test_swestr_not_found_is_empty(client):
     frame = client.get_swestr(start="2030-01-01")
     assert frame.empty
     assert frame.columns.tolist() == ["date", "rate_id", "value"]
+
+
+@responses.activate
+def test_swestr_unknown_identifier(client):
+    """This function checks that HTTP 404 for an identifier SWESTR does not have is an error, not an empty frame."""
+    add_route(f"{SWESTR}/avg/SWESTRAVG12M", None, status=404)
+    add_route(f"{SWESTR}/avg/latest/SWESTRAVG12M", None, status=404)
+    add_route(f"{SWESTR}/STIBOR", None, status=404)
+    with pytest.raises(SeriesNotFoundError, match="SWESTRAVG12M") as info:
+        client.get_swestr("swestravg12m", start="2026-12-01")
+    assert info.value.codes == ("SWESTRAVG12M",)
+    with pytest.raises(SeriesNotFoundError, match="STIBOR"):
+        client.get_swestr("STIBOR", start="2026-12-01")
+    with pytest.raises(SeriesNotFoundError, match="SWESTRAVG12M"):
+        client.swestr_latest("SWESTRAVG12M")
+    assert len(responses.calls) == 3
+
+
+@responses.activate
+def test_swestr_latest_without_a_value_is_empty(client):
+    """This function checks that HTTP 404 for a known rate still gives an empty frame."""
+    add_route(f"{SWESTR}/latest/SWESTR", None, status=404)
+    assert client.swestr_latest().empty
+
+
+@responses.activate
+def test_swestr_identifier_added_later(client):
+    """This function checks that a rate the client does not list yet is returned when the service has it."""
+    add_route(f"{SWESTR}/avg/SWESTRAVG12M", "swestr_avg1m")
+    assert not client.get_swestr("SWESTRAVG12M", start="2026-12-01").empty
 
 
 @responses.activate
@@ -734,3 +974,60 @@ def test_forecasts_of_everything(client):
     frame = client.get_forecasts()
     assert frame.empty
     assert "is_forecast" in frame.columns
+
+
+def _chain_text(error: BaseException | None) -> str:
+    """This function joins the texts of an error and of every error behind it."""
+    parts = []
+    while error is not None:
+        parts += [str(error), repr(error)]
+        error = error.__cause__ or error.__context__
+    return "\n".join(parts)
+
+
+@responses.activate
+def test_forecasts_unknown_series():
+    """This function checks that HTTP 404 for a series is a SeriesNotFoundError, without the key anywhere in its chain."""
+    add_route(f"{MPD}/forecasts", "forecasts_gdp", params={"series": "SEQGDPNAASA"})
+    add_route(f"{MPD}/forecasts", None, status=404, params={"series": "SEQGDPNAAS"})
+    client = RiksbankClient(api_key="made-up-key-123456")
+    with pytest.raises(SeriesNotFoundError, match="SEQGDPNAAS") as info:
+        client.get_forecasts(["SEQGDPNAASA", "seqgdpnaas"])
+    assert info.value.codes == ("SEQGDPNAAS",)
+    assert "made-up-key" not in _chain_text(info.value)
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("series", "hint"),
+    [
+        ("SEQGDPNAASA", "Unknown series SEQGDPNAASA or policy round 1999:1"),
+        (None, "Unknown policy round 1999:1"),
+    ],
+)
+def test_forecasts_unknown_round(series, hint):
+    """This function checks that with a round, HTTP 404 does not blame a series that may be right."""
+    add_route(f"{MPD}/forecasts", None, status=404)
+    client = RiksbankClient(api_key="made-up-key-123456")
+    with pytest.raises(RiksbankHTTPError, match=hint) as info:
+        client.get_forecasts(series, policy_round="1999:1")
+    assert info.value.status_code == 404
+    assert "made-up-key" not in _chain_text(info.value)
+
+
+@responses.activate
+def test_forecasts_other_errors_pass_through(client):
+    """This function checks that another refusal, or a 404 without a series and a round, stays what it is."""
+    add_route(f"{MPD}/forecasts", {"message": "Not here"}, status=404, params={})
+    add_route(
+        f"{MPD}/forecasts",
+        {"message": "No"},
+        status=400,
+        params={"series": "SEQGDPNAASA"},
+    )
+    with pytest.raises(RiksbankHTTPError, match="Not here") as info:
+        client.get_forecasts()
+    assert "Unknown" not in str(info.value)
+    with pytest.raises(RiksbankHTTPError, match="No") as info:
+        client.get_forecasts("SEQGDPNAASA")
+    assert info.value.status_code == 400

@@ -104,6 +104,35 @@ def test_year_bounds_parsed_as_numbers():
 
 
 @responses.activate
+def test_month_with_a_dot_keeps_its_zero():
+    """This function checks that ``2026.10`` is October, as typed, not the number 2026.1 (January)."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-10-01/2026-10-31", "obs_sekeurpmi")
+    out = main(["observations", EUR, "--start", "2026.10", "--end", "2026.10"])
+    assert len(_frame(out)) == 13
+    add_route(f"{SWEA}/CalendarDays/2026-10-01/2026-10-31", "calendar_days")
+    assert len(_frame(main(["calendar", "2026.10", "2026.10"]))) == 2
+
+
+@responses.activate
+def test_bounds_keep_what_fire_reads_as_text_or_none():
+    """This function checks that quotes around a bound are taken off, and that ``None`` is no bound."""
+    add_catalogue()
+    add_route(f"{SWEA}/Observations/{EUR}/2026-10-01", "obs_sekeurpmi")
+    argv = ["observations", EUR, "--start", '"2026.10"', "--end", "None"]
+    assert len(_frame(main(argv))) == 13
+
+
+@responses.activate
+def test_tables_have_no_blank_lines(capsys):
+    """This function checks that a printed table has plain line ends and none after its last row, which Fire adds."""
+    add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
+    out = main(["latest", EUR])
+    assert out == f"series_code,date,value\n{EUR},2026-12-11,11.2785"
+    assert capsys.readouterr().out == f"{out}\n"
+
+
+@responses.activate
 def test_aggregates_cross_rates_calendar():
     """This function checks that ``aggregates``, ``cross-rates`` and ``calendar`` work."""
     add_catalogue()
@@ -126,6 +155,14 @@ def test_swestr_commands():
         "2026-12-10T08:00:00+00:00",
     ]
     assert len(_frame(main(["swestr-latest"]))) == 1
+
+
+@responses.activate
+def test_swestr_test_values_by_default():
+    """This function checks that ``swestr PRESWESTR`` prints the 2021 test values without ``--start``."""
+    row = {"rate": -0.1, "date": "2021-08-31", "publicationTime": "2021-09-01T09:00Z"}
+    add_route(f"{SWESTR}/PRESWESTR", [row], params={"fromDate": "2021-01-01"})
+    assert _frame(main(["swestr", "PRESWESTR"]))["date"].tolist() == ["2021-08-31"]
 
 
 @responses.activate
@@ -176,6 +213,19 @@ def test_files_and_incremental(tmp_path):
 
 
 @responses.activate
+def test_exchanged_dates_leave_the_file_alone(tmp_path, capsys):
+    """This function checks that ``to-csv`` with a start after the end exits 1 and does not empty the file."""
+    add_catalogue()
+    path = tmp_path / "rates.csv"
+    path.write_text("kept\n")
+    with pytest.raises(SystemExit) as info:
+        main(["to-csv", str(path), EUR, "--start", "2026-12-11", "--end", "2026-12-01"])
+    assert info.value.code == 1
+    assert "start (2026-12-11) is after end (2026-12-01)" in capsys.readouterr().err
+    assert path.read_text() == "kept\n"
+
+
+@responses.activate
 def test_cache_dir_flag(tmp_path):
     """This function checks that ``--cache-dir`` stores answers; ``--no-cache`` wins over it."""
     add_route(f"{SWEA}/Observations/Latest/{EUR}", "latest_sekeurpmi")
@@ -195,6 +245,29 @@ def test_unknown_series_is_a_clean_error(capsys):
         main(["latest", "NOPE"])
     assert info.value.code == 1
     assert capsys.readouterr().err.strip() == "Error: Unknown Riksbank series: NOPE"
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("argv", "unknown"),
+    [
+        (["cross-rates", "SEKUSD", EUR, "--start", "2026-12-01"], "SEKUSD"),
+        (["swestr", "SWESTER", "--start", "2026-12-01"], "SWESTER"),
+        (["swestr-latest", "SWESTER"], "SWESTER"),
+    ],
+)
+def test_mistyped_identifier_is_a_clean_error(capsys, argv, unknown):
+    """This function checks that a mistyped currency or rate exits 1 instead of printing an empty table."""
+    add_catalogue()
+    add_route(f"{SWEA}/CrossRates/SEKUSD/{EUR}/2026-12-01", None, status=204)
+    add_route(f"{SWESTR}/SWESTER", None, status=404)
+    add_route(f"{SWESTR}/latest/SWESTER", None, status=404)
+    with pytest.raises(SystemExit) as info:
+        main(argv)
+    assert info.value.code == 1
+    printed = capsys.readouterr()
+    assert printed.err.strip() == f"Error: Unknown Riksbank series: {unknown}"
+    assert not printed.out
 
 
 def test_bad_language_is_a_clean_error(capsys):

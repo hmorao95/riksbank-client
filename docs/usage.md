@@ -41,10 +41,21 @@ What the options mean:
 
 - `series_ids` accepts one identifier (`"SEKEURPMI"`), a comma-separated
   string or a list. Identifiers are case-insensitive (sent upper-case).
+  Methods that take `series_id`, `rate_id`, or `base` and `quote_series` work
+  on one identifier each and refuse several with a `ValueError`.
 - `start` and `end` take a date or a period: `"2020"`, `"2020-Q2"`,
   `"2020-06"`, `"2020-06-15"`. A period covers all of it, so `end="2024"`
   keeps all of 2024. Without `start`, observations start at the series' first
   date; without `end`, they run to the latest.
+- With a `start` after the `end`, `get_observations` and `get_aggregates`
+  return an empty table; `to_csv`, `to_excel` and `to_parquet` raise
+  `ValueError`, so that a good file is not emptied.
+- Aggregates cover whole weeks, months, quarters or years: the service leaves
+  out one that is still running or that `start` or `end` cuts. A week belongs
+  to the year, quarter or month that holds its Thursday (ISO 8601), so
+  `get_aggregates("SEKEURPMI", "W", start="2026")` begins with week 1 of 2026,
+  from 29 December 2025. A day is taken as given: `start="2026-01-01"` loses
+  that week, with a warning in the log. An `end` after today counts as today.
 - `lang` selects the language of the SWEA catalogue and group names, `"en"`
   (default) or `"sv"`.
 
@@ -55,7 +66,9 @@ Each SWEA series takes one request; `get_observations`, `get_aggregates` and
 memory for the client's life) for the descriptions and first dates. Without a
 key the limit is 5 requests a minute, so the client waits 12 s between them:
 two series cost three requests, about half a minute. `latest_by_group` gets a
-whole group in one request.
+whole group in one request. `get_cross_rates` takes one request; it reads the
+catalogue only when the answer is empty, to tell a mistyped identifier from a
+range without values.
 
 ## Tidy output
 
@@ -70,8 +83,10 @@ whole group in one request.
 | `unit` | Always `<NA>`: the API states no units (see "Units" below) |
 
 Rows are sorted by `series_code`, then `date`. `wide=True` gives `date` plus
-one column per series. `as_polars=True` returns a `polars.DataFrame` (install
-the `polars` extra: `pip install "riksbank-client[polars]"`).
+one column per requested series, in alphabetical order; the column is empty
+when the series has no value in the range. `as_polars=True` returns a
+`polars.DataFrame` (install the `polars` extra:
+`pip install "riksbank-client[polars]"`).
 
 **Units.** The catalogue has no unit field. Interest rates are in percent.
 Exchange rates (`SEK<XXX>PMI`) are Swedish kronor per one unit of the
@@ -105,6 +120,14 @@ in full; if nothing changed, the file is not touched. The update is wrapkit's
 file with other columns than the tidy shape raises
 `wrapkit.incremental.SchemaChangeError` instead of losing them.
 
+A row is known by its `series_code` and `date`; `description` is a label that
+the Riksbank changes now and then (the policy rate was called the repo rate
+until June 2022). When a series has another name than in the file, or the file
+was written with another `lang`, the update gives the current name to every
+stored row of the series it updates and logs a warning that names the series.
+Rows that only changed name are not among the rows it returns. Series left out
+of the update keep their stored name.
+
 ```python
 client = RiksbankClient()
 client.update_csv("rates.csv", ["SEKEURPMI", "SECBREPOEFF"])  # first run
@@ -112,7 +135,8 @@ changed = client.update_csv("rates.csv")  # later: the rows added or changed
 ```
 
 `new_observations(existing)` returns only the rows newer than each series' last
-date in `existing` (a tidy DataFrame or a CSV written by this library).
+date in `existing` (a tidy DataFrame or a CSV written by this library), under
+the series' current names.
 
 ## Cache
 
@@ -226,6 +250,8 @@ Every package error derives from `riksbank.RiksbankError`. An unknown series
 raises `riksbank.SeriesNotFoundError` (with the identifiers in `.codes`); a call
 over the limit raises `riksbank.RateLimitExceededError`; any other refused
 request raises `riksbank.RiksbankHTTPError` (with `status_code`, `url` and the
-service's message in `detail`). An HTML page where data was expected (a
-gateway or bot-protection page) raises `riksbank.BlockedError`; the client does
-not try to get past it.
+service's message in `detail`). With a `policy_round`, `get_forecasts` raises
+that error for an unknown series too: the service does not tell it from an
+unknown round, and the message names both. An HTML page where data was expected
+(a gateway or bot-protection page) raises `riksbank.BlockedError`; the client
+does not try to get past it.

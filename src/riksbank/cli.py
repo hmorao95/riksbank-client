@@ -44,7 +44,11 @@ from typing import TYPE_CHECKING, Any  # For type-only imports and Fire's untype
 
 import pandas as pd  # For rendering frames as CSV
 import requests  # For network errors reported as one line
-from wrapkit.cli import as_text, run  # For CSV text output and running Fire
+from wrapkit.cli import (
+    as_text,  # For arguments Fire read as numbers
+    run,  # For running Fire
+    set_parse_fns,  # For dates kept as typed
+)
 from wrapkit.http import QuotaExhausted  # For the quota error reported as one line
 from wrapkit.log import (
     configure_logging,  # For attaching the CLI log handlers
@@ -115,6 +119,24 @@ def _whole(value: Any, flag: str) -> int:
     raise ValueError(msg)
 
 
+def _bound(text: str) -> str | None:
+    """
+    This function reads ``--start`` and ``--end`` as typed.
+
+    Fire on its own reads the month ``2026.10`` as the number 2026.1, which is
+    January. Quotes around the text and the word ``None`` keep the meaning
+    Fire gives them.
+
+    Args:
+        text: What was typed.
+
+    Returns:
+        The bound, or ``None`` for no bound.
+    """
+    bare = text.strip("\"'")
+    return None if bare == "None" else bare
+
+
 def _csv(frame: pd.DataFrame) -> str:
     """
     This function renders a frame as CSV text with ISO dates.
@@ -125,12 +147,15 @@ def _csv(frame: pd.DataFrame) -> str:
     Returns:
         The CSV text. Dates print as ``YYYY-MM-DD``; timestamps with a time
         zone (SWESTR's ``publication_time``) keep their time, in ISO 8601.
+        Lines end in a line feed alone, which Windows turns into its own line
+        end when the text is printed; the last line has none, as Fire adds it.
     """
     out = frame.copy()
     for col in out.columns:
         if isinstance(out[col].dtype, pd.DatetimeTZDtype):
             out[col] = out[col].map(lambda ts: ts.isoformat(), na_action="ignore")
-    return out.to_csv(index=False, date_format="%Y-%m-%d")
+    text = out.to_csv(index=False, date_format="%Y-%m-%d", lineterminator="\n")
+    return text.removesuffix("\n")
 
 
 class RiksbankCLI:
@@ -288,6 +313,9 @@ class RiksbankCLI:
         """
         This method fetches weekly, monthly, quarterly or yearly aggregates as CSV.
 
+        A period that a bound cuts is left out. A week belongs to the year,
+        quarter or month that holds its Thursday.
+
         Args:
             series: A SWEA series identifier.
             aggregation: ``W``, ``M`` (default), ``Q`` or ``Y``.
@@ -346,7 +374,7 @@ class RiksbankCLI:
     def swestr(
         self,
         rate_id: str = "SWESTR",
-        start: str = "2021-09-01",
+        start: str | None = None,
         end: str | None = None,
         all_publications: bool = False,
     ) -> str:
@@ -354,9 +382,9 @@ class RiksbankCLI:
         This method fetches SWESTR, a compounded average or the index as CSV.
 
         Args:
-            rate_id: ``SWESTR``, ``SWESTRAVG1W`` ... ``SWESTRAVG6M`` or
-                ``SWESTRINDEX``.
-            start: First date or period.
+            rate_id: ``SWESTR``, ``SWESTRAVG1W`` ... ``SWESTRAVG6M``,
+                ``SWESTRINDEX`` or ``PRESWESTR`` (the 2021 test values).
+            start: First date or period (default: all the rate's values).
             end: Last date or period.
             all_publications: Every publication of a day, not only the final.
 
@@ -366,7 +394,7 @@ class RiksbankCLI:
         with self._client() as client:
             frame = client.get_swestr(
                 str(rate_id),
-                start=str(as_text(start)),
+                start=as_text(start),
                 end=as_text(end),
                 all_publications=all_publications,
             )
@@ -573,6 +601,7 @@ def main(argv: list[str] | None = None) -> Any:
             error (service failure, call limit, network failure, unknown
             series, invalid arguments, an output path that cannot be written).
     """  # ruff: ignore[extraneous-docstring-exception] - raised by wrapkit's run
+    set_parse_fns(RiksbankCLI, {"start": _bound, "end": _bound})
     return run(
         RiksbankCLI,
         name="riksbank",

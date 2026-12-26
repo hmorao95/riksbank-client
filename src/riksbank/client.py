@@ -24,6 +24,7 @@ from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     Any,  # For untyped JSON values
     Literal,  # For the frame shape options
+    NoReturn,  # For the helper that always raises
     overload,  # For the typed observation overloads
     override,  # For marking BaseClient hook overrides
 )
@@ -47,6 +48,7 @@ from wrapkit.frames import (
 from wrapkit.http import RateLimit, RetryPolicy  # For request limits and retries
 from wrapkit.incremental import (
     read_existing,  # For reading a prior extract
+    select_new,  # For telling changed values from a new name
     update_frame,  # For updating a CSV
 )
 from wrapkit.io import write_frame  # For the CSV, Excel and Parquet writers
@@ -78,6 +80,8 @@ DEFAULT_TIMEOUT = 60.0
 DEFAULT_CACHE_TTL = 6 * 3600.0
 # The service's "today" is the day in Sweden, not the user's.
 _TIME_ZONE = ZoneInfo("Europe/Stockholm")
+# Days of the week, as datetime.date.weekday counts them.
+_MONDAY, _THURSDAY, _FRIDAY, _SATURDAY = 0, 3, 4, 5
 # update_csv re-checks this many days before each series' last stored date.
 DEFAULT_LOOKBACK_DAYS = 30
 
@@ -109,6 +113,11 @@ SWESTR_IDS = (
     "PRESWESTR",
 )
 
+# Where get_swestr starts when no start is given: the first official SWESTR,
+# or the year of the test values, whose last one is of 2021-08-31.
+_SWESTR_START = "2021-09-01"
+_PRESWESTR_START = "2021-01-01"
+
 # The FAQ that states the limits (the English page; read 2026-12-11).
 _LIMITS_PAGE = (
     "https://www.riksbank.se/en-gb/statistics/interest-rates-and-exchange-rates/"
@@ -134,6 +143,9 @@ RETRY_POLICY = RetryPolicy()
 
 #: The dimension columns of the tidy shape, between ``date`` and ``value``.
 TIDY_DIMS = ("series_code", "description")
+# What identifies a stored row, and the order of the rows in a file. The
+# description is a label: it changes when the Riksbank renames a series.
+_KEY = ("series_code", "date")
 
 # The package logger. As a library it only emits records; its NullHandler keeps
 # them silent until an application (or the CLI) attaches a handler.
@@ -557,7 +569,7 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         Returns:
             Its :class:`SeriesInfo`.
         """
-        return self._infos(_normalise_ids(series_id))[0]
+        return self._infos([_one_id(series_id)])[0]
 
     def series_frame(self, group_id: int | None = None) -> pd.DataFrame:
         """
@@ -753,7 +765,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
                 observation when ``None``.
             end: Last date or period, which covers all of it (``"2024"``
                 keeps all of 2024); the latest observation when ``None``.
-            wide: When ``True``, pivot to ``date`` plus one column per series.
+            wide: When ``True``, pivot to ``date`` plus one column per
+                requested series, in alphabetical order; a series without
+                values in the range has an empty column.
             as_polars: When ``True``, return a :class:`polars.DataFrame`
                 (requires the ``polars`` extra).
 
@@ -762,7 +776,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             ``series_code``, ``description`` (the series' mid description),
             ``value`` (``float64``) and ``unit`` (always ``<NA>``: the API
             states no units), sorted by series code then date. With
-            ``wide=True``, one column per series code.
+            ``wide=True``, one column per series code. No rows when ``start``
+            lies after ``end``.
 
         Raises:
             SeriesNotFoundError: If any identifier is not in the catalogue.
@@ -770,11 +785,12 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         """  # ruff: ignore[extraneous-docstring-exception] - raised by _infos and the bound helpers
         wanted = _normalise_ids(series_ids)
         low, high = _first_day(start), _last_day(end)
-        frames = [self._observations(info, low, high) for info in self._infos(wanted)]
+        infos = self._infos(wanted)
+        frames = [self._observations(info, low, high) for info in infos]
         frame = _concat_tidy(frames)
         _log.info("Fetched %d observations for %d series", len(frame), len(wanted))
         if wide:
-            frame = _to_wide(frame)
+            frame = _to_wide(frame, [info.series_id for info in infos])
         return _to_polars(frame, _DIST) if as_polars else frame
 
     def _observations(
@@ -829,12 +845,15 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             path: Destination CSV path.
             series_ids: Series identifiers (see :meth:`get_observations`).
             start: First date or period (see :meth:`get_observations`).
-            end: Last date or period (see :meth:`get_observations`).
+            end: Last date or period (see :meth:`get_observations`). One
+                before ``start`` is an error here, so that a slip does not
+                replace a good file with an empty one.
             wide: Write one column per series.
 
         Returns:
             The number of rows written.
         """
+        _refuse_exchanged(start, end)
         frame = self.get_observations(series_ids, start=start, end=end, wide=wide)
         write_frame(frame, path, "csv")
         _log.info("Wrote %d rows to %s", len(frame), path)
@@ -856,12 +875,15 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             path: Destination ``.xlsx`` path.
             series_ids: Series identifiers (see :meth:`get_observations`).
             start: First date or period (see :meth:`get_observations`).
-            end: Last date or period (see :meth:`get_observations`).
+            end: Last date or period (see :meth:`get_observations`). One
+                before ``start`` is an error here, so that a slip does not
+                replace a good file with an empty one.
             wide: Write one column per series.
 
         Returns:
             The number of rows written.
         """
+        _refuse_exchanged(start, end)
         frame = self.get_observations(series_ids, start=start, end=end, wide=wide)
         write_frame(frame, path, "excel")
         _log.info("Wrote %d rows to %s", len(frame), path)
@@ -883,12 +905,15 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             path: Destination ``.parquet`` path.
             series_ids: Series identifiers (see :meth:`get_observations`).
             start: First date or period (see :meth:`get_observations`).
-            end: Last date or period (see :meth:`get_observations`).
+            end: Last date or period (see :meth:`get_observations`). One
+                before ``start`` is an error here, so that a slip does not
+                replace a good file with an empty one.
             wide: Write one column per series.
 
         Returns:
             The path that was written.
         """
+        _refuse_exchanged(start, end)
         frame = self.get_observations(series_ids, start=start, end=end, wide=wide)
         written = write_frame(frame, path, "parquet")
         _log.info("Wrote %d rows to %s", len(frame), written)
@@ -907,32 +932,48 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         """
         This method fetches weekly, monthly, quarterly or yearly aggregates of a series.
 
-        The service computes them from the daily observations; a period that
-        has not ended yet is left out.
+        The service computes them from the daily observations. It leaves out a
+        period that has not ended yet, and one that ``start`` or ``end`` cuts:
+        monthly aggregates from ``"2026-01-15"`` begin with February.
+
+        Weeks follow ISO 8601: a week belongs to the year, quarter or month
+        that holds its Thursday. Weekly aggregates between two such periods
+        have all their weeks, so ``start="2026"`` begins with week 1 of 2026,
+        from 29 December 2025, and years asked for one by one neither lose nor
+        repeat a week. A day is taken as given: from ``"2026-01-01"`` on,
+        week 1 is missing, and a warning in the log names it.
 
         Args:
             series_id: The series identifier.
             aggregation: ``"W"``, ``"M"`` (default), ``"Q"`` or ``"Y"``.
             start: First date or period; the series' first observation when
                 ``None``.
-            end: Last date or period; today when ``None``.
+            end: Last date or period; today when ``None`` or later than today.
 
         Returns:
-            Columns ``series_code``, ``year``, ``period`` (the week, month or
-            quarter number in the year), ``start`` and ``end`` (dates),
+            Columns ``series_code``, ``year`` (for weeks, the ISO year),
+            ``period`` (the week, month or quarter number in the year),
+            ``start`` and ``end`` (the period's first and last banking day),
             ``average``, ``min``, ``max``, ``ultimo`` (the value on the
-            period's last banking day) and ``observation_count``.
+            period's last banking day) and ``observation_count``. Empty when
+            ``start`` lies after ``end``.
 
         Raises:
-            ValueError: If ``aggregation`` is not one of :data:`AGGREGATIONS`.
+            ValueError: If ``aggregation`` is not one of :data:`AGGREGATIONS`,
+                or several identifiers are given.
         """
         code = str(aggregation).strip().upper()
         if code not in AGGREGATIONS:
             msg = f"aggregation must be one of {', '.join(AGGREGATIONS)}, got {aggregation!r}."
             raise ValueError(msg)
-        info = self._infos(_normalise_ids(series_id))[0]
-        first = _later(_first_day(start), info.first_date)
-        high = _last_day(end)
+        info = self._infos([_one_id(series_id)])[0]
+        low, high = _first_day(start), _last_day(end)
+        if code == "W":
+            low, high = _first_week(start, low), _last_week(end, high)
+        if high is not None:
+            # Today cuts the running period, so the service leaves it out.
+            high = min(high, _today())
+        first = _later(low, info.first_date)
         columns = ["series_code", *_AGGREGATE_COLUMNS.values()]
         if first is None or first > (high or _today()):
             return pd.DataFrame(columns=columns)
@@ -964,6 +1005,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         For example ``get_cross_rates("SEKUSDPMI", "SEKEURPMI", ...)`` gives
         the price of one US dollar in euros.
 
+        One request, plus the catalogue (once per client) when the answer is
+        empty: the service says nothing about an identifier it does not know.
+
         Args:
             base: The series of the currency priced (``SEKUSDPMI``).
             quote_series: The series of the currency it is priced in
@@ -972,9 +1016,14 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             end: Last date or period; today when ``None``.
 
         Returns:
-            Columns ``date``, ``base``, ``quote`` and ``value``.
-        """
-        one, two = _normalise_ids(base)[0], _normalise_ids(quote_series)[0]
+            Columns ``date``, ``base``, ``quote`` and ``value`` (empty when
+            the range has no values).
+
+        Raises:
+            SeriesNotFoundError: If the answer is empty and an identifier is
+                not in the catalogue.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _infos
+        one, two = _one_id(base), _one_id(quote_series)
         low, high = _first_day(start), _last_day(end)
         path = f"CrossRates/{_segment(one)}/{_segment(two)}/{_iso(low)}"
         if high is not None:
@@ -983,6 +1032,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             {"date": r.get("date"), "base": one, "quote": two, "value": r.get("value")}
             for r in _as_list(self._get(SWEA, path))
         ]
+        if not rows:
+            # HTTP 204 for an unknown series too: tell the two cases apart.
+            self._infos([one, two])
         _log.info("Fetched %d cross rates %s/%s", len(rows), one, two)
         return _dated(pd.DataFrame(rows, columns=["date", "base", "quote", "value"]))
 
@@ -1017,7 +1069,7 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         self,
         rate_id: str = "SWESTR",
         *,
-        start: str = "2021-09-01",
+        start: str | None = None,
         end: str | None = None,
         all_publications: bool = False,
     ) -> pd.DataFrame:
@@ -1029,8 +1081,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
                 (``SWESTRAVG1W``, ``SWESTRAVG1M``, ``SWESTRAVG2M``,
                 ``SWESTRAVG3M``, ``SWESTRAVG6M``), the index
                 (``SWESTRINDEX``), or ``PRESWESTR`` (the 2021 test values).
-            start: First date or period (default ``2021-09-01``, the first
-                official SWESTR).
+            start: First date or period. By default ``2021-09-01``, the first
+                official SWESTR, or ``2021-01-01`` for ``PRESWESTR``, whose
+                last value is of 31 August 2021.
             end: Last date or period; the latest publication when ``None``.
             all_publications: For a rate (not an average or the index),
                 return every publication of a day, republications included,
@@ -1044,10 +1097,16 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             ``alternative_calculation`` and its reason; for an average its
             ``start_date``; and for all, ``publication_time`` and
             ``republication``. Empty when nothing was published in the period.
+
+        Raises:
+            SeriesNotFoundError: If the service has nothing under an
+                identifier that is not one of :data:`SWESTR_IDS`.
         """
-        name = _normalise_ids(rate_id)[0]
+        name = _one_id(rate_id)
         kind = _swestr_kind(name)
         prefix = f"{kind}/" if kind else ("all/" if all_publications else "")
+        if start is None:
+            start = _PRESWESTR_START if name == "PRESWESTR" else _SWESTR_START
         params = [("fromDate", _iso(_first_day(start)))]
         high = _last_day(end)
         if high is not None:
@@ -1060,6 +1119,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             if isinstance(payload, list)
             else ([] if payload is None else [payload])
         )
+        if not rows and name not in SWESTR_IDS:
+            raise SeriesNotFoundError([name])
         frame = _swestr_frame(name, rows)
         _log.info("Fetched %d %s values", len(frame), name)
         return frame
@@ -1074,11 +1135,16 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         Returns:
             One row, with the columns of :meth:`get_swestr` (empty if the
             service has none).
+
+        Raises:
+            SeriesNotFoundError: As :meth:`get_swestr`.
         """
-        name = _normalise_ids(rate_id)[0]
+        name = _one_id(rate_id)
         kind = _swestr_kind(name)
         path = f"{kind}/latest/{_segment(name)}" if kind else f"latest/{_segment(name)}"
         payload = self._get(SWESTR, path, not_found_ok=True)
+        if payload is None and name not in SWESTR_IDS:
+            raise SeriesNotFoundError([name])
         return _swestr_frame(name, [] if payload is None else [_as_dict(payload)])
 
     # -- Monetary policy forecasts -----------------------------------------
@@ -1150,7 +1216,14 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             ``policy_round_end_date``, ``date``, ``value`` and
             ``is_forecast`` (the date is after the cut-off), sorted by series,
             round and date.
-        """
+
+        Raises:
+            SeriesNotFoundError: If the service does not know a series.
+            RiksbankHTTPError: If it knows no such round, or refuses the
+                request. It answers alike for an unknown series and an
+                unknown round, so with ``policy_round`` the message names
+                both.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _raise_no_forecasts
         wanted: list[str | None] = (
             list(_normalise_ids(series_ids)) if series_ids is not None else [None]
         )
@@ -1161,7 +1234,12 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
                 params.append(("series", series))
             if policy_round is not None:
                 params.append(("policy_round_name", str(policy_round).strip()))
-            payload = _as_dict(self._get(MONETARY_POLICY, "forecasts", params))
+            try:
+                payload = _as_dict(self._get(MONETARY_POLICY, "forecasts", params))
+            except RiksbankHTTPError as exc:
+                if exc.status_code != requests.codes.not_found or not params:
+                    raise
+                _raise_no_forecasts(exc, series, policy_round)
             rows.extend(_forecast_rows(payload.get("data") or []))
         frame = _forecast_frame(rows)
         _log.info("Fetched %d forecast rows", len(frame))
@@ -1180,7 +1258,8 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         For each series the latest stored ``date`` is the cutoff and only
         strictly later rows are returned; series absent from ``existing`` come
         in full. Unlike :meth:`update_csv`, revised older values are not
-        looked for.
+        looked for. The rows carry the current description of their series,
+        which can differ from the stored one after a rename.
 
         Args:
             existing: A tidy DataFrame, a CSV written by this library, or
@@ -1208,9 +1287,15 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         runs fetch, for each series, the observations from ``lookback_days``
         before its last stored date onwards and compare them with what the
         file holds. Rows are upserted on series and date: new dates are
-        appended and changed values overwrite the stored ones; older history
-        is kept as stored. Series not yet in the file are added in full. The
-        file is left untouched when nothing is new or changed. The update is
+        appended and changed values overwrite the stored ones; older values
+        are kept as stored. Series not yet in the file are added in full. The
+        file is left untouched when nothing is new or changed.
+
+        A series has one description in the file, the current one: when the
+        Riksbank has renamed it, or the client's ``lang`` differs from the
+        one the file was written in, every stored row of an updated series
+        takes the new description, and a warning in the log names the series.
+        Series that are not updated keep theirs. The update is
         wrapkit's ``update_frame``: the file has the same bytes on every run,
         and a stored file with other columns than the tidy shape raises
         ``wrapkit.incremental.SchemaChangeError``.
@@ -1224,7 +1309,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
                 stored date).
 
         Returns:
-            The rows newly added or changed (empty when the file was current).
+            The rows newly added or whose value changed (empty when the file
+            was current). Rows that only took a new description are not
+            among them.
 
         Raises:
             ValueError: If ``lookback_days`` is negative.
@@ -1240,14 +1327,20 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             # Nothing fetched: the stored file is left as it is.
             _log.info("%s is already up to date", csv_path)
             return fresh
+        names = dict(zip(fresh["series_code"], fresh["description"], strict=True))
+        renamed = _renamed_rows(existing_df, names)
+        for code in renamed["series_code"].unique():
+            _log.warning("%s is now called %r in %s", code, names[code], csv_path)
         result = update_frame(
             csv_path,
-            fresh,
-            ["series_code", "date"],
-            [*TIDY_DIMS, "date"],
+            # On a date in both, update_frame keeps the last row: the fetched one.
+            _concat_tidy([renamed, fresh]),
+            _KEY,
             value_cols=["value", "unit", "description"],
             number_cols=["value"],
         )
+        # A new name alone is not a change of the data.
+        changes = select_new(result.changes, existing_df, list(_KEY), ["value", "unit"])
         if result.created:
             _log.info("Created %s with %d rows", csv_path, result.rows)
         elif not result.written:
@@ -1255,11 +1348,11 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         else:
             _log.info(
                 "Added or revised %d observations in %s (%d rows total)",
-                len(result.changes),
+                len(changes),
                 csv_path,
                 result.rows,
             )
-        return result.changes
+        return changes
 
     def _fetch_after(
         self,
@@ -1374,6 +1467,32 @@ def _raise_for_error(response: requests.Response, redact: Callable[[str], str]) 
     raise RiksbankHTTPError(status, url, detail)
 
 
+def _raise_no_forecasts(
+    error: RiksbankHTTPError, series: str | None, policy_round: str | None
+) -> NoReturn:
+    """
+    This function says what is unknown when the forecasts request finds nothing (HTTP 404).
+
+    Args:
+        error: The refused request.
+        series: The series asked for, if any.
+        policy_round: The round asked for, if any.
+
+    Raises:
+        SeriesNotFoundError: For a series alone.
+        RiksbankHTTPError: With a round: it names what may be wrong.
+    """
+    if policy_round is None and series is not None:
+        raise SeriesNotFoundError([series]) from None
+    wanted = f"series {series} or " if series is not None else ""
+    hint = (
+        f"Unknown {wanted}policy round {policy_round} "
+        "(see forecast_series() and policy_rounds())."
+    )
+    detail = f"{error.detail} {hint}".strip()
+    raise RiksbankHTTPError(error.status_code, error.url, detail) from None
+
+
 def _as_list(payload: Any) -> list[dict[str, Any]]:
     """
     This function checks that a payload is a list of objects (``None`` counts as empty).
@@ -1440,6 +1559,26 @@ def _normalise_ids(series_ids: str | Iterable[str]) -> list[str]:
     return wanted
 
 
+def _one_id(identifier: str) -> str:
+    """
+    This function reads the argument of a method that takes a single identifier.
+
+    Args:
+        identifier: The identifier, in any case.
+
+    Returns:
+        It, stripped and upper-cased.
+
+    Raises:
+        ValueError: If several are given: the others would be lost.
+    """
+    names = _normalise_ids(identifier)
+    if len(names) > 1:
+        msg = f"This call takes one identifier, got {', '.join(names)}; call it once for each."
+        raise ValueError(msg)
+    return names[0]
+
+
 def _segment(value: str) -> str:
     """
     This function percent-encodes a value for use as one path segment.
@@ -1502,6 +1641,90 @@ def _last_day(label: str | None) -> dt.date | None:
     if bound == period_start(text):
         return bound.date()
     return (bound - pd.Timedelta(days=1)).date()
+
+
+def _refuse_exchanged(start: str | None, end: str | None) -> None:
+    """
+    This function refuses to write a file for a range that ends before it starts.
+
+    Reading such a range gives an empty frame; writing it would replace an
+    existing file with a header.
+
+    Args:
+        start: First date or period, or ``None``.
+        end: Last date or period, which covers all of it, or ``None``.
+
+    Raises:
+        ValueError: If ``start`` lies after the last day of ``end``.
+    """
+    low, high = _first_day(start), _last_day(end)
+    if low is not None and high is not None and low > high:
+        msg = f"start ({start}) is after end ({end}); no file was written."
+        raise ValueError(msg)
+
+
+def _first_week(label: str | None, day: dt.date | None) -> dt.date | None:
+    """
+    This function returns the day that weekly aggregates from ``label`` start on.
+
+    The service leaves out a week that a bound cuts. A year, quarter or month
+    therefore starts on the Monday of its first ISO week, the one with its
+    first Thursday; a day stays as it is, with a warning when it cuts a week.
+
+    Args:
+        label: A date or period label, or ``None``.
+        day: Its first day (:func:`_first_day`).
+
+    Returns:
+        The day to ask from, or ``None``.
+    """
+    if day is None:
+        return None
+    if day != _last_day(label):
+        return day + dt.timedelta(days=(_THURSDAY - day.weekday()) % 7 - _THURSDAY)
+    if _MONDAY < day.weekday() < _SATURDAY:
+        _warn_of_cut_week("start", day)
+    return day
+
+
+def _last_week(label: str | None, day: dt.date | None) -> dt.date | None:
+    """
+    This function returns the day that weekly aggregates to ``label`` end on.
+
+    A year, quarter or month ends on the Sunday of its last ISO week, the one
+    with its last Thursday (see :func:`_first_week`).
+
+    Args:
+        label: A date or period label, or ``None``.
+        day: Its last day (:func:`_last_day`).
+
+    Returns:
+        The day to ask to, or ``None``.
+    """
+    if day is None:
+        return None
+    if day != _first_day(label):
+        return day + dt.timedelta(days=_THURSDAY - (day.weekday() - _THURSDAY) % 7)
+    if day.weekday() < _FRIDAY:
+        _warn_of_cut_week("end", day)
+    return day
+
+
+def _warn_of_cut_week(bound: str, day: dt.date) -> None:
+    """
+    This function logs that a bound falls inside a week, which weekly aggregates then lack.
+
+    Args:
+        bound: ``"start"`` or ``"end"``.
+        day: The day it was given as.
+    """
+    monday = day - dt.timedelta(days=day.weekday())
+    _log.warning(
+        "Weekly aggregates may lack the week of %s: %s %s falls inside it.",
+        monday,
+        bound,
+        day,
+    )
 
 
 def _iso(day: dt.date | None) -> str:
@@ -1638,18 +1861,37 @@ def _concat_tidy(frames: list[pd.DataFrame]) -> pd.DataFrame:
     return tidy_frame(pd.concat(parts, ignore_index=True), TIDY_DIMS)
 
 
-def _to_wide(frame: pd.DataFrame) -> pd.DataFrame:
+def _renamed_rows(stored: pd.DataFrame, names: dict[str, str]) -> pd.DataFrame:
+    """
+    This function returns the stored rows whose series has another name now, under that name.
+
+    Args:
+        stored: The stored rows, in the tidy shape.
+        names: The current description of each updated series.
+
+    Returns:
+        A copy of those rows with the current description (often none).
+    """
+    current = stored["series_code"].map(names).astype("string")
+    # A blank description comes back from a CSV as a missing one.
+    other = current.notna() & (stored["description"].fillna("") != current)
+    return stored[other].assign(description=current[other])
+
+
+def _to_wide(frame: pd.DataFrame, codes: list[str]) -> pd.DataFrame:
     """
     This function pivots a tidy frame to ``date`` plus one column per series code.
 
     Args:
         frame: A tidy frame.
+        codes: The series asked for: each has a column, with or without rows.
 
     Returns:
         The wide frame, sorted by date.
     """
     if frame.empty:
-        return pd.DataFrame({"date": pd.Series(dtype="datetime64[ns]")})
+        no_values = {c: pd.Series(dtype="float64") for c in sorted(codes)}
+        return pd.DataFrame({"date": pd.Series(dtype="datetime64[ns]"), **no_values})
     wide = frame.pivot_table(
         index="date",
         columns="series_code",
@@ -1657,7 +1899,8 @@ def _to_wide(frame: pd.DataFrame) -> pd.DataFrame:
         aggfunc="first",
         dropna=False,
     )
-    wide.columns = [str(c) for c in wide.columns]
+    wide = wide.reindex(columns=sorted(codes))
+    wide.columns = sorted(codes)  # plain text, without the axis name
     return wide.reset_index()
 
 

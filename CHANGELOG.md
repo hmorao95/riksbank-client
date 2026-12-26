@@ -7,6 +7,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+These faults are in every release since 0.1.0. "Stored files" says how to
+recognise a file made with one of them, and what to do with it.
+
+- `update_csv` left a file with two names for one series, and often out of
+  date order, once the Riksbank had renamed the series or the file was updated
+  with another `lang`: only the rows of the look-back window took the new
+  name, and rows were sorted by name before date. A last value, a lag or a
+  growth rate taken in file order was then wrong, although no value was. Rows
+  are now recognised by `series_code` and `date` alone and sorted by them, and
+  every stored row of an updated series takes its current name (a warning in
+  the log names the series). Rows that only changed name are no longer
+  returned, or counted by `riksbank update-csv`, as added or changed.
+  *Stored files:* a file is affected if a `series_code` in it has more than
+  one `description`. Nothing needs to be fetched again: the next `update_csv`
+  of that series gives it one name and restores the date order. Results
+  computed from such a file in file order should be computed again.
+- Weekly aggregates (`get_aggregates(..., "W")`, `riksbank aggregates
+  --aggregation W`) lacked a week at either end when `start` or `end` was a
+  year, quarter or month: the service leaves out a week that a bound cuts, and
+  `start="2026"` was sent as 1 January 2026, so week 1 (from 29 December 2025)
+  was missing without a message. Years downloaded one by one never returned
+  the week at the turn. Such a bound now covers the ISO weeks whose Thursday
+  it holds, so that parts add up without a gap or a repeat. A bound given as a
+  day is sent as it is; a warning in the log names the week it cuts. Monthly,
+  quarterly and yearly aggregates between periods were complete.
+  *Stored files:* fetch again files of weekly aggregates that were downloaded
+  with a `start` or an `end` inside a week, above all those joined from
+  downloads by year, quarter or month. They skip a number in `period`, usually
+  week 1 or the last week of a year, or begin or end one week short. The rows
+  they do hold are right.
+- `get_cross_rates`, `get_swestr` and `swestr_latest` returned an empty table
+  for a mistyped identifier, and the command line exited with status 0. They
+  now raise `SeriesNotFoundError`, and the command exits with status 1. Known
+  identifiers without data in the range still give an empty table. The number
+  of requests is unchanged, except that an empty answer for a cross rate reads
+  the catalogue, once per client. *Stored files:* output redirected from such
+  a command holds only a header line; run it again with the right identifier.
+- `get_aggregates`, `get_cross_rates`, `get_swestr`, `swestr_latest` and
+  `get_series_info` used only the first of several identifiers
+  (`"SEKEURPMI,SEKUSDPMI"` or a list) and dropped the others without a word.
+  They raise `ValueError` for more than one. *Stored files:* the result names
+  its series, so a file that lacks one you asked for shows it; fetch the
+  missing series with a call of its own.
+- `get_swestr("PRESWESTR")` and `riksbank swestr PRESWESTR` were always empty
+  without a `start`: the default, 1 September 2021, is the day after the last
+  test value. They now start on 1 January 2021. The other rates still start on
+  1 September 2021. *Stored files:* a file with the header only; fetch it
+  again.
+- With `wide=True` (and `--wide`) a requested series without a value in the
+  range, such as a discontinued currency, had no column. It now has an empty
+  one, in tables and in written files, and also when no series has a value.
+  *Stored files:* a wide file lacks the column only if the series had no value
+  in the range, so no value is missing from it.
+- `get_forecasts` raised a bare `RiksbankHTTPError` [404] for an unknown
+  series. It raises `SeriesNotFoundError`, as documented. With `policy_round`
+  the service does not say whether the series or the round is unknown: the
+  error stays a `RiksbankHTTPError` and its message names both.
+- `to_csv`, `to_excel` and `to_parquet`, and their commands, replaced an
+  existing file with a header when `start` was after `end`, such as two
+  exchanged dates. They raise `ValueError` and leave the file alone.
+  `get_observations` and `get_aggregates` still return an empty frame for such
+  a range. *Stored files:* a file with the header only; fetch it again.
+- On Windows, a table printed by the command line and redirected to a file
+  (`riksbank series > series.csv`) had an empty line after every row. Files
+  written by `to-csv` and `update-csv` are not concerned. *Stored files:*
+  delete the empty lines, or run the command again.
+- `--start 2026.10` was read as the number 2026.1, hence January 2026; `--end`
+  likewise. Both now reach the client as typed, so `2026.10` is October. The
+  form in the documentation, `2026-10`, was read correctly. *Stored files:*
+  only those fetched with a month written with a dot and ending in 10.
+
+### Changed
+
+- `get_aggregates` asks for an `end` after today, such as `"2026"` during 2026,
+  as today. The service leaves out a week, month, quarter or year that today
+  cuts; whether it does so for a later `end` was not checked. *Stored files:*
+  if a file was fetched with such an `end`, compare the `end` of its last row
+  with the last banking day of that period. If it is earlier, the row holds
+  only the days up to the download: fetch it again.
+
 ## [0.3.0] - 2026-12-24
 
 ### Fixed

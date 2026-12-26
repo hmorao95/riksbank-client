@@ -226,11 +226,23 @@ means today.
   `seknokpmi`).
 - An unknown series answers **HTTP 204 with an empty body**, not 404. The
   client checks identifiers against the catalogue before asking for
-  observations, and treats 204 from `Observations/Latest` as unknown.
+  observations, and treats 204 from `Observations/Latest` as unknown. A cross
+  rate answers 204 too (live, 2026-12-25), and so does a known pair without
+  data: `get_cross_rates` reads the catalogue only then, so a good call stays
+  one request.
 - `ObservationAggregates/{id}/{W|M|Q|Y}/{from}[/{to}]`: `{year, seqNr, from,
   to, average, min, max, ultimo, observationCount}`; a period still running
   is left out (on 2026-12-11, monthly from 2026-09-01 gave September to
-  November).
+  November), and so is one that a bound cuts: weekly from 2026-01-01 to
+  2026-01-14 gave week 2 alone, from 2025-12-15 to 2026-01-18 weeks 51 to 3,
+  with week 1 of 2026 from 2025-12-29 to 2026-01-02 (live, 2026-12-25). Weeks
+  carry the ISO year and number, so the client asks for whole ISO weeks when a
+  bound is a year, quarter or month (`_first_week`, `_last_week`). A week is
+  whole when the range ends on its Friday (to 2026-01-02: week 1 with the same
+  values), and an end after today is accepted: to 2027-01-03 gave weeks up to
+  52, without week 53, which had no values yet (live, 2026-12-26, a Saturday).
+  Whether such an end returns a period that is still running was not seen, so
+  the client asks to today at most.
 - `CrossRates/{id1}/{id2}/{from}[/{to}]`: `{date, value}`, the price of
   currency 1 in currency 2 (`SEKUSDPMI/SEKEURPMI` was 0.92421 euros per
   dollar on 2026-12-11, 10.42375 / 11.2785). `CrossRateAggregates/...` exists; not wrapped.
@@ -246,11 +258,14 @@ means today.
 `all/{id}` (every publication), `latest/{id}`, `avg/{id}` and
 `avg/latest/{id}` for `SWESTRAVG1W|1M|2M|3M|6M`, `index/{id}` and
 `index/latest/{id}` for `SWESTRINDEX`; `PRESWESTR` holds the 2021 test
-values. Rates are `{rate, date, pctl12_5, pctl87_5, volume,
-alternativeCalculation, alternativeCalculationReason, publicationTime,
-republication, numberOfTransactions, numberOfAgents}`; averages `{rate, date,
-startDate, publicationTime, republication}`; the index `{value, date,
-publicationTime, republication}`. Nothing found is HTTP 404. Live:
+values, the last one of 2021-08-31 (live, 2026-12-25). Rates are `{rate, date,
+pctl12_5, pctl87_5, volume, alternativeCalculation,
+alternativeCalculationReason, publicationTime, republication,
+numberOfTransactions, numberOfAgents}`; averages `{rate, date, startDate,
+publicationTime, republication}`; the index `{value, date,
+publicationTime, republication}`. Nothing found is HTTP 404 without a body,
+for an unknown identifier too (live, 2026-12-25), so the client raises
+`SeriesNotFoundError` on a 404 for an identifier outside `SWESTR_IDS`. Live:
 `SWESTR?fromDate=2021-09-01` gave 1,329 rows from 2021-09-01 to 2026-12-10
 (the value for a day is published the next banking day).
 
@@ -265,6 +280,9 @@ static blob (headers `x-ms-access-tier`, **no Content-Type**); for
 and forecasts in one list per vintage (dates after the cut-off are
 forecasts). With `policy_round_name`, `vintages` is that one round's object,
 not a list (live, 2026-12-23). Without `series` every series comes back: large.
+An unknown series, and a known series with an unknown round, answer HTTP 404
+without a body (live, 2026-12-25), so only a request without a round tells
+that the series is unknown.
 
 ## Tests
 
