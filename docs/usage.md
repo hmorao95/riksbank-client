@@ -45,6 +45,12 @@ What the options mean:
   `"2020-06"`, `"2020-06-15"`. A period covers all of it, so `end="2024"`
   keeps all of 2024. Without `start`, observations start at the series' first
   date; without `end`, they run to the latest.
+- Aggregates cover whole weeks, months, quarters or years: the service leaves
+  out one that is still running or that `start` or `end` cuts. A week belongs
+  to the year, quarter or month that holds its Thursday (ISO 8601), so
+  `get_aggregates("SEKEURPMI", "W", start="2026")` begins with week 1 of 2026,
+  from 29 December 2025. A day is taken as given: `start="2026-01-01"` loses
+  that week, with a warning in the log.
 - `lang` selects the language of the SWEA catalogue and group names, `"en"`
   (default) or `"sv"`.
 

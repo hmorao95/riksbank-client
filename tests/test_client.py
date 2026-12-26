@@ -3,8 +3,11 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import datetime as dt  # For moments around midnight
+import json  # For encoding a mocked answer
+import re  # For matching the aggregate addresses
+from typing import TYPE_CHECKING  # For the request type hint
 
-import pandas as pd  # For expected timestamps and missing values
+import pandas as pd  # For expected timestamps, periods and missing values
 import pytest  # For approx and raises
 import responses  # For mocking the Riksbank APIs
 
@@ -35,6 +38,9 @@ from tests.conftest import (
     load,  # For loading fixture payloads
     one_round_forecasts,  # For the answer to a single policy round
 )
+
+if TYPE_CHECKING:
+    import requests  # For the mocked request's type
 
 # -- construction -----------------------------------------------------------
 
@@ -545,6 +551,112 @@ def test_aggregates(client):
     assert frame["period"].tolist() == [9, 10, 11]
     assert frame["series_code"].iloc[0] == EUR
     assert str(frame["start"].dtype) == "datetime64[ns]"
+
+
+def _aggregates_service() -> None:
+    """This function serves aggregates as the service does: a period that a bound cuts is left out."""
+
+    def answer(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
+        """This function answers with the periods that lie wholly between the two dates."""
+        code, low, high = str(request.url).split("/")[-3:]
+        rows = []
+        for period in pd.period_range(low, high, freq=code):
+            first, last = period.start_time.date(), period.end_time.date()
+            if str(first) < low or str(last) > high:
+                continue
+            week = first.isocalendar()
+            number = {
+                "W": week.week,
+                "M": first.month,
+                "Q": (first.month + 2) // 3,
+                "Y": 1,
+            }[code]
+            rows.append(
+                {
+                    "year": week.year if code == "W" else first.year,
+                    "seqNr": number,
+                    "from": str(first),
+                    "to": str(last),
+                    "average": 1.0,
+                }
+            )
+        return 200, {"Content-Type": "application/json"}, json.dumps(rows)
+
+    responses.add_callback(
+        responses.GET,
+        re.compile(f"{SWEA}/ObservationAggregates/{EUR}/.*"),
+        callback=answer,
+    )
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("year", "weeks", "asked"),
+    [
+        (2020, 53, "2019-12-30/2021-01-03"),  # a leap year with 53 weeks
+        (2021, 52, "2021-01-04/2022-01-02"),  # 1 January is in week 53 of 2020
+        (2024, 52, "2024-01-01/2024-12-29"),  # 1 January is a Monday
+        (2025, 52, "2024-12-30/2025-12-28"),  # week 1 begins in 2024
+        (2026, 53, "2025-12-29/2027-01-03"),  # week 53 ends in 2027
+    ],
+)
+def test_weekly_aggregates_of_a_year(client, year, weeks, asked):
+    """This function checks that a year has all its ISO weeks, the ones at both turns included, and no other."""
+    add_catalogue()
+    _aggregates_service()
+    frame = client.get_aggregates(EUR, "W", start=str(year), end=str(year))
+    assert str(responses.calls[-1].request.url).endswith(f"/W/{asked}")
+    assert frame["year"].unique().tolist() == [year]
+    assert frame["period"].tolist() == list(range(1, weeks + 1))
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("code", "parts"),
+    [
+        ("W", "Y"),
+        ("W", "Q"),
+        ("W", "M"),
+        ("M", "Y"),
+        ("M", "Q"),
+        ("M", "M"),
+        ("Q", "Y"),
+        ("Q", "Q"),
+        ("Y", "Y"),
+    ],
+)
+def test_aggregates_in_parts_lose_and_repeat_nothing(client, code, parts):
+    """This function checks that years, quarters or months asked one by one add up to one call over all of them."""
+    add_catalogue()
+    _aggregates_service()
+    labels = [
+        str(p) if parts != "Q" else f"{p.year}-Q{p.quarter}"
+        for p in pd.period_range("2019", "2027-12", freq=parts)
+    ]
+    whole = client.get_aggregates(EUR, code, start="2019", end="2027")
+    found = [client.get_aggregates(EUR, code, start=x, end=x) for x in labels]
+    joined = pd.concat([f for f in found if not f.empty], ignore_index=True)
+    pd.testing.assert_frame_equal(joined, whole)
+
+
+@responses.activate
+def test_weekly_aggregates_between_days(client, caplog):
+    """This function checks that days are kept as given, with a warning when one of them cuts a week."""
+    add_catalogue()
+    _aggregates_service()
+    frame = client.get_aggregates(EUR, "W", start="2026-01-01", end="2026-01-14")
+    assert frame["period"].tolist() == [2]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 2
+    assert "week of 2025-12-29" in warnings[0]
+    assert "week of 2026-01-12" in warnings[1]
+
+    caplog.clear()
+    frame = client.get_aggregates(EUR, "W", start="2025-12-29", end="2026-01-18")
+    assert frame["period"].tolist() == [1, 2, 3]
+    client.get_aggregates(EUR, "W", start="2026", end="2026-03")
+    client.get_aggregates(EUR, "M", start="2026-01-15", end="2026-03-10")
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
 @responses.activate

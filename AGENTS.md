@@ -230,7 +230,11 @@ means today.
 - `ObservationAggregates/{id}/{W|M|Q|Y}/{from}[/{to}]`: `{year, seqNr, from,
   to, average, min, max, ultimo, observationCount}`; a period still running
   is left out (on 2026-12-11, monthly from 2026-09-01 gave September to
-  November).
+  November), and so is one that a bound cuts: weekly from 2026-01-01 to
+  2026-01-14 gave week 2 alone, from 2025-12-15 to 2026-01-18 weeks 51 to 3,
+  with week 1 of 2026 from 2025-12-29 to 2026-01-02 (live, 2026-12-25). Weeks
+  carry the ISO year and number, so the client asks for whole ISO weeks when a
+  bound is a year, quarter or month (`_first_week`, `_last_week`).
 - `CrossRates/{id1}/{id2}/{from}[/{to}]`: `{date, value}`, the price of
   currency 1 in currency 2 (`SEKUSDPMI/SEKEURPMI` was 0.92421 euros per
   dollar on 2026-12-11, 10.42375 / 11.2785). `CrossRateAggregates/...` exists; not wrapped.

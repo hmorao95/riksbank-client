@@ -79,6 +79,8 @@ DEFAULT_TIMEOUT = 60.0
 DEFAULT_CACHE_TTL = 6 * 3600.0
 # The service's "today" is the day in Sweden, not the user's.
 _TIME_ZONE = ZoneInfo("Europe/Stockholm")
+# Days of the week, as datetime.date.weekday counts them.
+_MONDAY, _THURSDAY, _FRIDAY, _SATURDAY = 0, 3, 4, 5
 # update_csv re-checks this many days before each series' last stored date.
 DEFAULT_LOOKBACK_DAYS = 30
 
@@ -911,8 +913,16 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
         """
         This method fetches weekly, monthly, quarterly or yearly aggregates of a series.
 
-        The service computes them from the daily observations; a period that
-        has not ended yet is left out.
+        The service computes them from the daily observations. It leaves out a
+        period that has not ended yet, and one that ``start`` or ``end`` cuts:
+        monthly aggregates from ``"2026-01-15"`` begin with February.
+
+        Weeks follow ISO 8601: a week belongs to the year, quarter or month
+        that holds its Thursday. Weekly aggregates between two such periods
+        have all their weeks, so ``start="2026"`` begins with week 1 of 2026,
+        from 29 December 2025, and years asked for one by one neither lose nor
+        repeat a week. A day is taken as given: from ``"2026-01-01"`` on,
+        week 1 is missing, and a warning in the log names it.
 
         Args:
             series_id: The series identifier.
@@ -922,8 +932,9 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             end: Last date or period; today when ``None``.
 
         Returns:
-            Columns ``series_code``, ``year``, ``period`` (the week, month or
-            quarter number in the year), ``start`` and ``end`` (dates),
+            Columns ``series_code``, ``year`` (for weeks, the ISO year),
+            ``period`` (the week, month or quarter number in the year),
+            ``start`` and ``end`` (the period's first and last banking day),
             ``average``, ``min``, ``max``, ``ultimo`` (the value on the
             period's last banking day) and ``observation_count``.
 
@@ -935,8 +946,10 @@ class RiksbankClient(BaseClient):  # ruff: ignore[too-many-public-methods] - one
             msg = f"aggregation must be one of {', '.join(AGGREGATIONS)}, got {aggregation!r}."
             raise ValueError(msg)
         info = self._infos(_normalise_ids(series_id))[0]
-        first = _later(_first_day(start), info.first_date)
-        high = _last_day(end)
+        low, high = _first_day(start), _last_day(end)
+        if code == "W":
+            low, high = _first_week(start, low), _last_week(end, high)
+        first = _later(low, info.first_date)
         columns = ["series_code", *_AGGREGATE_COLUMNS.values()]
         if first is None or first > (high or _today()):
             return pd.DataFrame(columns=columns)
@@ -1521,6 +1534,70 @@ def _last_day(label: str | None) -> dt.date | None:
     if bound == period_start(text):
         return bound.date()
     return (bound - pd.Timedelta(days=1)).date()
+
+
+def _first_week(label: str | None, day: dt.date | None) -> dt.date | None:
+    """
+    This function returns the day that weekly aggregates from ``label`` start on.
+
+    The service leaves out a week that a bound cuts. A year, quarter or month
+    therefore starts on the Monday of its first ISO week, the one with its
+    first Thursday; a day stays as it is, with a warning when it cuts a week.
+
+    Args:
+        label: A date or period label, or ``None``.
+        day: Its first day (:func:`_first_day`).
+
+    Returns:
+        The day to ask from, or ``None``.
+    """
+    if day is None:
+        return None
+    if day != _last_day(label):
+        return day + dt.timedelta(days=(_THURSDAY - day.weekday()) % 7 - _THURSDAY)
+    if _MONDAY < day.weekday() < _SATURDAY:
+        _warn_of_cut_week("start", day)
+    return day
+
+
+def _last_week(label: str | None, day: dt.date | None) -> dt.date | None:
+    """
+    This function returns the day that weekly aggregates to ``label`` end on.
+
+    A year, quarter or month ends on the Sunday of its last ISO week, the one
+    with its last Thursday (see :func:`_first_week`).
+
+    Args:
+        label: A date or period label, or ``None``.
+        day: Its last day (:func:`_last_day`).
+
+    Returns:
+        The day to ask to, or ``None``.
+    """
+    if day is None:
+        return None
+    if day != _first_day(label):
+        return day + dt.timedelta(days=_THURSDAY - (day.weekday() - _THURSDAY) % 7)
+    if day.weekday() < _FRIDAY:
+        _warn_of_cut_week("end", day)
+    return day
+
+
+def _warn_of_cut_week(bound: str, day: dt.date) -> None:
+    """
+    This function logs that a bound falls inside a week, which weekly aggregates then lack.
+
+    Args:
+        bound: ``"start"`` or ``"end"``.
+        day: The day it was given as.
+    """
+    monday = day - dt.timedelta(days=day.weekday())
+    _log.warning(
+        "Weekly aggregates may lack the week of %s: %s %s falls inside it.",
+        monday,
+        bound,
+        day,
+    )
 
 
 def _iso(day: dt.date | None) -> str:

@@ -22,6 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one `description`. Nothing needs to be fetched again: the next `update_csv`
   of that series gives it one name and restores the date order. Results
   computed from such a file in file order should be computed again.
+- Weekly aggregates (`get_aggregates(..., "W")`, `riksbank aggregates
+  --aggregation W`) lacked a week at either end when `start` or `end` was a
+  year, quarter or month: the service leaves out a week that a bound cuts, and
+  `start="2026"` was sent as 1 January 2026, so week 1 (from 29 December 2025)
+  was missing without a message. Years downloaded one by one never returned
+  the week at the turn. Such a bound now covers the ISO weeks whose Thursday
+  it holds, so that parts add up without a gap or a repeat. A bound given as a
+  day is sent as it is; a warning in the log names the week it cuts. Monthly,
+  quarterly and yearly aggregates between periods were complete.
+  *Stored files:* fetch again files of weekly aggregates that were downloaded
+  with a `start` or an `end` inside a week, above all those joined from
+  downloads by year, quarter or month. They skip a number in `period`, usually
+  week 1 or the last week of a year, or begin or end one week short. The rows
+  they do hold are right.
 
 ## [0.3.0] - 2026-12-24
 

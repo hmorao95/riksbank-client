@@ -288,6 +288,9 @@ class RiksbankCLI:
         """
         This method fetches weekly, monthly, quarterly or yearly aggregates as CSV.
 
+        A period that a bound cuts is left out. A week belongs to the year,
+        quarter or month that holds its Thursday.
+
         Args:
             series: A SWEA series identifier.
             aggregation: ``W``, ``M`` (default), ``Q`` or ``Y``.
