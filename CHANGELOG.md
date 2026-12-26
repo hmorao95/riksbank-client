@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+These faults are in every release since 0.1.0. "Stored files" says how to
+recognise a file made with one of them, and what to do with it.
+
 - `update_csv` left a file with two names for one series, and often out of
   date order, once the Riksbank had renamed the series or the file was updated
   with another `lang`: only the rows of the look-back window took the new

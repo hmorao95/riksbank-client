@@ -151,8 +151,9 @@ range without values.
 
 Rows are sorted by `series_code`, then `date`. `wide=True` gives `date` plus
 one column per requested series, in alphabetical order; the column is empty
-when the series has no value in the range. `as_polars=True` returns a `polars.DataFrame` (install
-the `polars` extra: `pip install "riksbank-client[polars]"`).
+when the series has no value in the range. `as_polars=True` returns a
+`polars.DataFrame` (install the `polars` extra:
+`pip install "riksbank-client[polars]"`).
 
 **Units.** The catalogue has no unit field. Interest rates are in percent.
 Exchange rates (`SEK<XXX>PMI`) are Swedish kronor per one unit of the
@@ -313,14 +314,14 @@ logging.getLogger("riksbank").setLevel(logging.INFO)
 ## Errors
 
 Every package error derives from `riksbank.RiksbankError`. An unknown series
-raises `riksbank.SeriesNotFoundError` (with the identifiers in `.codes`; for
-forecasts of one `policy_round`, where the service does not tell an unknown
-series from an unknown round, a `RiksbankHTTPError` that names both); a call
+raises `riksbank.SeriesNotFoundError` (with the identifiers in `.codes`); a call
 over the limit raises `riksbank.RateLimitExceededError`; any other refused
 request raises `riksbank.RiksbankHTTPError` (with `status_code`, `url` and the
-service's message in `detail`). An HTML page where data was expected (a
-gateway or bot-protection page) raises `riksbank.BlockedError`; the client does
-not try to get past it.
+service's message in `detail`). With a `policy_round`, `get_forecasts` raises
+that error for an unknown series too: the service does not tell it from an
+unknown round, and the message names both. An HTML page where data was expected
+(a gateway or bot-protection page) raises `riksbank.BlockedError`; the client
+does not try to get past it.
 
 ## Documentation
 
