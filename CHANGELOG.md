@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Fixed
 
 These faults are in every release since 0.1.0. "Stored files" says how to
@@ -215,7 +217,8 @@ recognise a file made with one of them, and what to do with it.
 - Network-free test suite, one opt-in live smoke test, Sphinx docs, CI, docs
   and release-triggered publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/riksbank-client/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hmorao95/riksbank-client/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/hmorao95/riksbank-client/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hmorao95/riksbank-client/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/riksbank-client/compare/33ed59bf47bd...v0.2.0
 [0.1.0]: https://github.com/hmorao95/riksbank-client/tree/33ed59bf47bd
